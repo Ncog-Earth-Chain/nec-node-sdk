@@ -18,6 +18,7 @@
 //   2^53              9007199254740992             where float64 stops counting by ones
 
 import {
+  decimalToHex,
   hexToDecimalString,
   hexToExactDecimalString,
   normalizeResponse,
@@ -153,6 +154,41 @@ describe('Provider exactNumbers option', () => {
     mockedAxios.post.mockResolvedValue({ data: { result: hexOf(E18 + ONE) } });
     const p = new Provider(url, { exactNumbers: false });
     await expect(p.send('eth_getBalance', ['0xabc'])).resolves.toBe(1000000000000000000);
+  });
+});
+
+describe('where the rounding actually corrupts a value: decimalToHex', () => {
+  // THE WIDELY-REPEATED VERSION OF THIS DEFECT IS WRONG, and the correction matters because it
+  // changes which code path to be afraid of. Both OWNER_TASKS_NOW.md section 4c and this repo's
+  // known-defect test say the danger is that something "stringifies the result into a transaction
+  // value and writes 8e+25". It cannot: BigInt('8e+25') THROWS, so the exponential string is
+  // refused, loudly, by the first thing that would consume it.
+  //
+  // The real hazard is the LOSSY NUMBER, not its text. decimalToHex does BigInt(value), and
+  // BigInt(8e25) succeeds -- returning the float's own exact value, which is not the value anyone
+  // meant. Measured here rather than argued.
+
+  it('REFUSES the exponential string -- so that path cannot corrupt silently', () => {
+    const lossy = Number(EIGHTY_M.toString());
+    expect(String(lossy)).toBe('8e+25');
+    expect(() => BigInt(String(lossy))).toThrow(SyntaxError);
+  });
+
+  it('SILENTLY DRIFTS by 7,247,757,312 wei when handed the lossy number', () => {
+    const lossy = Number(EIGHTY_M.toString());
+    const round = BigInt(decimalToHex(lossy));
+    expect(round).not.toBe(EIGHTY_M);
+    expect(round - EIGHTY_M).toBe(BigInt('7247757312'));
+    expect(round.toString()).toBe('80000000000000007247757312');
+  });
+
+  it('is exact when handed the exact decimal string instead', () => {
+    const exactStr = hexToExactDecimalString(hexOf(EIGHTY_M));
+    expect(BigInt(decimalToHex(exactStr))).toBe(EIGHTY_M);
+  });
+
+  it('is exact when handed a bigint, which is what getBalanceWei returns', () => {
+    expect(BigInt(decimalToHex(EIGHTY_M))).toBe(EIGHTY_M);
   });
 });
 
