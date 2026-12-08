@@ -120,9 +120,29 @@ export interface LogFilter {
  * The Provider class is a low-level wrapper for making JSON-RPC requests to an NCOG chain node.
  * It handles request creation, error parsing, and provides convenience methods for all standard RPC calls.
  */
+/** Options for the {@link Provider} constructor. */
+export interface ProviderOptions {
+  /**
+   * Return exact decimal strings for hex quantities instead of narrowing them to a float64.
+   *
+   * OFF BY DEFAULT, and deliberately so: switching the default would change the return shape of
+   * every provider method for every consumer of a published package. This is the opt-in half of the
+   * fix recorded in docs/operations/OWNER_TASKS_NOW.md section 4c -- the default moves at the next
+   * major, not here.
+   *
+   * It affects the methods whose declared return type can carry a string (`callRpc`, `send`,
+   * `batchRpc`, and anything typed `Promise<any>` or `Promise<string>`). Methods declared
+   * `Promise<number>` -- `getBlockNumber`, `getTransactionCount`, `estimateGas` -- still answer with
+   * a number, because their signature says so; for an exact balance use
+   * {@link Provider.getBalanceWei}, which returns a bigint.
+   */
+  exactNumbers?: boolean;
+}
+
 export class Provider {
   private url: string;
   private idCounter = 1;
+  private exactNumbers: boolean;
   private requestMiddleware: ProviderRequestMiddleware[] = [];
   private responseMiddleware: ProviderResponseMiddleware[] = [];
 
@@ -142,8 +162,10 @@ export class Provider {
 
   /**
    * @param url The URL of the JSON-RPC endpoint (e.g., "http://127.0.0.1:18545").
+   * @param opts Optional provider options. See {@link ProviderOptions.exactNumbers}.
    */
-  constructor(url: string) {
+  constructor(url: string, opts?: ProviderOptions) {
+    this.exactNumbers = opts?.exactNumbers === true;
     if (url.includes('http')) {
       const leftPart = url.split('//')[1];
       // guard: a malformed URL (no "//") leaves leftPart undefined — don't throw in the constructor.
@@ -162,7 +184,7 @@ export class Provider {
    * @throws {RpcError} if the RPC call returns a JSON-RPC error object.
    * @throws {Error} for network or other request-level errors.
    */
-  private async rpc(method: string, params: any[] = []): Promise<any> {
+  private async rpc(method: string, params: any[] = [], opts?: { exact?: boolean }): Promise<any> {
     if (!this.url) {
       throw new Error('Provider URL is not set');
     }
@@ -184,7 +206,8 @@ export class Provider {
       // Use the `result` field when present — even when it is a legitimate falsy value (false from
       // eth_syncing / net_listening, 0, "", null). `result || response` wrongly returned the whole envelope
       // for those.
-      return normalizeResponse(response && 'result' in response ? response.result : response);
+      return normalizeResponse(response && 'result' in response ? response.result : response,
+        { exact: opts?.exact ?? this.exactNumbers });
     } catch (error) {
       if (error instanceof AxiosError) {
         throw new Error(`RPC request failed for method "${method}": ${error.message}`);
@@ -225,7 +248,8 @@ export class Provider {
           return { error: res.error };
         }
         // Preserve legitimate falsy results (false/0/""/null) — see rpc() above.
-        return normalizeResponse(res && 'result' in res ? res.result : res);
+        return normalizeResponse(res && 'result' in res ? res.result : res,
+          { exact: this.exactNumbers });
       });
     } catch (error) {
       return calls.map(() => ({ error: (error as any).message || error }));
@@ -327,9 +351,41 @@ export class Provider {
    * @param tag The block tag (e.g., "latest", "earliest", "pending", or a block number). Defaults to "latest".
    */
   async getBalance(address: string, tag = 'latest'): Promise<number> {
-    const balance = await this.rpc('eth_getBalance', [address, tag]);
+    // Reads the quantity EXACTLY and narrows once, at the end, in NEC.
+    //
+    // This is a strict improvement inside the unchanged `Promise<number>` signature. It used to
+    // narrow the WEI value to a float64 first and convert that, so a large balance was converted
+    // from an already-wrong number: 80,000,000 NEC arrived here as 8e+25 wei. Reading it exactly and
+    // narrowing the NEC figure instead keeps every digit that a NEC-denominated number can hold.
+    //
+    // It is still not a money-path API -- 1 NEC + 1 wei is not representable as a float64 whatever
+    // order the conversions happen in. Use getBalanceWei for that.
+    const balance = await this.rpc('eth_getBalance', [address, tag], { exact: true });
     const convertedBalance = weiToNec(balance);
     return isNaN(Number(convertedBalance)) ?  0 : Number(convertedBalance);
+  }
+
+  /**
+   * Returns the balance of an account in WEI, exactly, as a bigint.
+   *
+   * USE THIS ON A MONEY PATH. `getBalance` is declared `Promise<number>` and answers in NEC, so it
+   * cannot represent a wei-exact balance whatever it is handed -- 1 NEC + 1 wei is not a float64.
+   * This method reads the quantity exactly and never passes it through a float. It is unaffected by
+   * the `exactNumbers` provider option: it is always exact.
+   *
+   *   const wei = await provider.getBalanceWei(addr);   // 1000000000000000001n
+   *   if (wei < cost + fee) throw new Error('insufficient funds');
+   *
+   * An affordability check, or a value written into a transaction, must be computed from this rather
+   * than from `getBalance`.
+   */
+  async getBalanceWei(address: string, tag = 'latest'): Promise<bigint> {
+    const balance = await this.rpc('eth_getBalance', [address, tag], { exact: true });
+    if (typeof balance === 'bigint') return balance;
+    const s = String(balance).trim();
+    if (/^0x[0-9a-fA-F]+$/.test(s)) return BigInt(s);
+    if (/^[0-9]+$/.test(s)) return BigInt(s);
+    throw new Error(`getBalanceWei: node answered a quantity this cannot read exactly: ${s}`);
   }
 
   /**

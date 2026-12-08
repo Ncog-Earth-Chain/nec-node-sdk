@@ -73,7 +73,42 @@ export function hexToDecimalString(hex: string): string | number {
   }
   if (normalized === '0x0') return 0; // handle zero case
   const asDec = BigInt(normalized).toString(10);
-  return isNaN(Number(asDec)) ? asDec : Number(asDec);
+  // THIS NARROWS AN EXACT VALUE TO A float64, AND DOES SO UNCONDITIONALLY.
+  //
+  // `asDec` is already the exact decimal string. The ternary that used to stand here read
+  // `isNaN(Number(asDec)) ? asDec : Number(asDec)`, which looks like a safety valve and is not one:
+  // `Number()` of a string of decimal digits is never NaN, so the `asDec` branch was unreachable and
+  // the exact value was always discarded. Kept as the DEFAULT anyway, because changing it would
+  // change the return type of every provider method for every consumer of a published package --
+  // that is a deliberate, owner-owned decision (docs/operations/OWNER_TASKS_NOW.md section 4c), not
+  // something to slip into a patch release.
+  //
+  // Above 2^53 the result is wrong: 1 NEC + 1 wei comes back as 1000000000000000000, and
+  // 80,000,000 NEC comes back as 8e+25, which is not a value any RPC will accept back. 1 NEC is
+  // 1e18 wei, so this reaches essentially every real balance. USE hexToExactDecimalString, or a
+  // Provider constructed with `{ exactNumbers: true }`, or Provider#getBalanceWei, whenever the
+  // number is money rather than a block height or a nonce.
+  return Number(asDec);
+}
+
+/**
+ * Convert a hex QUANTITY to its exact decimal string. Never narrows to a float64, so it is safe for
+ * wei values. Returns a string always -- including `'0'` for `'0x'` and `'0x0'`, where
+ * `hexToDecimalString` returns the number `0`.
+ *
+ * This is the precision-preserving twin of `hexToDecimalString`. Prefer it on any money path.
+ */
+export function hexToExactDecimalString(hex: string): string {
+  if (typeof hex !== 'string') {
+    throw new TypeError(`hexToExactDecimalString: expected a string, got ${typeof hex}`);
+  }
+  const raw = hex.trim().toLowerCase();
+  if (raw === '0x') return '0';
+  const normalized = raw.startsWith('0x') ? raw : `0x${raw}`;
+  if (!/^0x[0-9a-f]+$/.test(normalized)) {
+    throw new Error(`hexToExactDecimalString: invalid hex string "${hex}"`);
+  }
+  return BigInt(normalized).toString(10);
 }
 
 /**
@@ -231,11 +266,28 @@ export function serializeForRpc(
   return out;
 }
 
+/** Options for {@link normalizeResponse}. */
+export interface NormalizeOptions {
+  /**
+   * Render a top-level hex QUANTITY as its exact decimal string instead of narrowing it to a
+   * float64. Off by default, so the default return shape is unchanged for every existing caller.
+   *
+   * Object FIELDS are exact either way -- they go through `normalizeHexField`, which has always
+   * returned `BigInt(hex).toString(10)`. It is only the top-level quantity (what `eth_getBalance`,
+   * `eth_blockNumber` and `eth_gasPrice` answer with) that this option affects.
+   */
+  exact?: boolean;
+}
+
 /**
  * Walk and normalize JSON-RPC response (hex → decimal string or number).
+ *
+ * With `{ exact: true }` a top-level hex quantity becomes its exact decimal string; by default it
+ * becomes a JavaScript number and loses precision above 2^53. See `hexToDecimalString`.
  */
 export function normalizeResponse(
-  resp: Record<string, any> | any
+  resp: Record<string, any> | any,
+  opts?: NormalizeOptions
 ): Record<string, any> | any {
   if (resp === null) return {};
   if (typeof resp === 'boolean') return resp;
@@ -243,7 +295,9 @@ export function normalizeResponse(
     // Addresses, hashes and long data pass through unchanged.
     if (/^0x[a-fA-F0-9]{40,}$/.test(resp)) return resp;
     // A hex QUANTITY becomes a decimal string.
-    if (/^0x[0-9a-fA-F]+$/.test(resp)) return hexToDecimalString(resp);
+    if (/^0x[0-9a-fA-F]+$/.test(resp)) {
+      return opts?.exact ? hexToExactDecimalString(resp) : hexToDecimalString(resp);
+    }
     // Anything else is a plain string and is returned as it came.
     //
     // This branch used to fall through to hexToDecimalString, which THROWS on a non-hex string -- so
@@ -256,7 +310,7 @@ export function normalizeResponse(
   }
   if (Array.isArray(resp)) {
     return resp.map((v) =>
-      typeof v === 'object' ? normalizeResponse(v) : v
+      typeof v === 'object' ? normalizeResponse(v, opts) : v
     );
   }
 
@@ -273,15 +327,25 @@ export function normalizeResponse(
       }
     } else if (Array.isArray(val)) {
       out[key] = val.map((v) =>
-        typeof v === 'object' ? normalizeResponse(v) : v
+        typeof v === 'object' ? normalizeResponse(v, opts) : v
       );
     } else if (val && typeof val === 'object') {
-      out[key] = normalizeResponse(val);
+      out[key] = normalizeResponse(val, opts);
     } else {
       out[key] = val;
     }
   }
   return out;
+}
+
+/**
+ * {@link normalizeResponse} with exact quantities: a top-level hex quantity becomes its exact
+ * decimal string rather than a float64. Use this when decoding a response by hand on a money path.
+ */
+export function normalizeResponseExact(
+  resp: Record<string, any> | any
+): Record<string, any> | any {
+  return normalizeResponse(resp, { exact: true });
 }
 
 /**

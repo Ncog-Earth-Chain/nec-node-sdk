@@ -25,6 +25,24 @@
 //
 // WHEN YOU FIX IT: these expectations will fail. That is correct. Update them deliberately and delete
 // this header, rather than reaching for the old behaviour to make a red test green.
+//
+// UPDATE 2026-12-08: the OPT-IN HALF OF THE RECOMMENDED FIX IS NOW IN, and this file still passes --
+// which is the point of it. An exact path exists (`hexToExactDecimalString`,
+// `normalizeResponse(resp, {exact:true})`, `normalizeResponseExact`,
+// `new Provider(url, {exactNumbers:true})`, and `Provider#getBalanceWei` returning a bigint), and it
+// is covered by tests/exact-quantities.test.ts. The DEFAULT is deliberately unchanged, because
+// switching it changes the return shape of every provider method for every consumer of a published
+// package -- still the owner's call, still recorded at OWNER_TASKS_NOW.md section 4c.
+//
+// So these expectations now serve a second purpose: they are the CONTROL proving the default did not
+// move when the opt-in landed. Anyone who switches the default will see this file go red, and should
+// then rewrite it rather than weaken it.
+//
+// ONE DEFAULT DID IMPROVE, inside its unchanged `Promise<number>` signature: `provider.getBalance`
+// now reads the wei quantity exactly and narrows once at the end, in NEC, instead of narrowing the
+// wei first and converting an already-wrong number. That does not make it a money-path API -- use
+// getBalanceWei for that -- and it does not affect anything this file asserts, which is all about
+// `normalizeResponse` directly.
 
 import { normalizeResponse } from '../src/utils';
 
