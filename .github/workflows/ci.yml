@@ -22,12 +22,15 @@ on:
 # (Unmutated, the same command on the same clean-room clone: 14 skipped, 21 passed, 35 total, exit 0.)
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
-
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' && github.ref != 'refs/heads/main' }}
 jobs:
   build:
     runs-on: ubuntu-latest
+    # Bounded because GitHub's default is 360 minutes. This repository is PUBLIC, so
+    # standard-runner minutes are free and unlimited -- this bounds a wedged job's wall
+    # clock and queue slot, not a bill. Value from measurement: max 112s over 10 runs per matrix leg.
+    timeout-minutes: 15
 
     # A MATRIX HERE IS NOT DECORATION. This package declares `engines.node: ">=16.0.0"` and is consumed
     # from three different runtimes (node via dist/index.cjs.js, browser, react-native). Both legs were
@@ -220,6 +223,10 @@ jobs:
     # Separate required job: consumers retain the existing Node engine range,
     # while this opted-in transport must prove actual hybrid TLS negotiation.
     runs-on: ubuntu-latest
+    # Bounded because GitHub's default is 360 minutes. This repository is PUBLIC, so
+    # standard-runner minutes are free and unlimited -- this bounds a wedged job's wall
+    # clock and queue slot, not a bill. Value from measurement: max 58s over 7 runs.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
