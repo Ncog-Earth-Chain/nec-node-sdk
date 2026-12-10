@@ -359,7 +359,7 @@ const txObject = {
   gasPrice: '0x09184e72a000',
   gas: '0x5208',
   nonce: 0,
-  chainId: 2479 // 0x9af NCOG testnet — signed into the SigningHash for replay protection
+  chainId: 2570 // 0xa0a NCOG testnet — signed into the SigningHash for replay protection
 };
 
 const privateKeyHex = '0x1234567890123456789012345678901234567890123456789012345678901234';

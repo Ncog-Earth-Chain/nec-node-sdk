@@ -40,7 +40,9 @@
 //     after signing. But it is NOT an authorization input and NOT what selects the rotated path.
 //     `Sender()`'s only check on it is `tx.SigVer() < types.SigVerMLDsaV2` -- ANY value >= 2 passes,
 //     including values with no defined meaning -- and `EnforceKeyHash` never reads it at all.
-//     Verified on the deployed node (chainId 0x9af, ncogearthchain/v1.0.2-rc.5-fbfa9c33): raw
+//     Verified on the then-deployed node (chainId 0x9af, ncogearthchain/v1.0.2-rc.5-fbfa9c33): raw
+//     -- that deployment is RETIRED; the live testnet is chainId 2570 (0xa0a). Kept verbatim
+//     because it records what was measured at the time, not what to use now.
 //     transactions signed with sigVer 2, 3, 4 and 255 all get past Sender() to the balance check.
 //   * Both directions of the consequence: a liar who claims sigVer 3 on an account that never
 //     rotated gains nothing, because the legacy keccak binding still has to hold
@@ -147,7 +149,8 @@ export const MLDSA87_SIG_BYTES = 4627;
 // The three timing constants below are BLOCK COUNTS and nothing else. The node's own comments gloss
 // them as "~72h at ~1s/block"; that block rate is not what the deployed network runs at, and the
 // gloss is off by more than two orders of magnitude. Measured against
-// https://api.dsuite.ncog.earth/chain-rpc (chainId 0x9af, ncogearthchain/v1.0.2-rc.5-fbfa9c33) at
+// https://api.dsuite.ncog.earth/chain-rpc (then chainId 0x9af, ncogearthchain/v1.0.2-rc.5-fbfa9c33;
+// that host now serves chainId 2570 / 0xa0a -- this line records the original measurement) at
 // head 6425 on 2026-09-06, via eth_getBlockByNumber timestamps:
 //
 //     last   50 blocks:    31166 s / 50   = 623.3 s/block
@@ -289,7 +292,8 @@ function selector(sig: string): string {
 /**
  * Method selectors, computed (not hardcoded) from the exact signature strings the node hashes in
  * `ncogearthchain/genesis/keyregistry/keyregistry.go`. Their values, verified against the live node
- * at chainId 2479: rotateKey 0x4da33cee, setGuardians 0xe94e9e99, initiateRecovery 0xbebcdb45,
+ * at chainId 2479 (the retired deployment; selectors do not depend on chainId, so these are
+ * unchanged on the live 2570 chain): rotateKey 0x4da33cee, setGuardians 0xe94e9e99, initiateRecovery 0xbebcdb45,
  * finalizeRecovery 0x315a7af3, cancelRecovery 0x0ba234d6.
  */
 export const KEY_REGISTRY_SELECTORS = {

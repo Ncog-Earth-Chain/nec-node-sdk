@@ -736,7 +736,7 @@ const txObject = {
   value: '0x1000000000000000000',
   gasPrice: '0x09184e72a000',
   nonce: 0,
-  chainId: 2479 // NCOG testnet (0x9af)
+  chainId: 2570 // NCOG testnet (0xa0a)
 };
 
 const signedTx = await WalletModule.signTransactionMobile(txObject, keyPair.privKey);
@@ -777,7 +777,7 @@ export const signTransaction = async (
     gas: string;
     gasPrice: string;
     nonce: string;
-    chainId: number; // REQUIRED — folded into the ML-DSA-87 SigningHash (NCOG testnet = 2479 / 0x9af)
+    chainId: number; // REQUIRED — folded into the ML-DSA-87 SigningHash (NCOG testnet = 2570 / 0xa0a)
   },
   mldsa87PrivateKey: string
 ): Promise<{
@@ -823,7 +823,7 @@ export class ReactNativeWallet {
       const nonce = await this.provider.getTransactionCount(sender);
       const gasLimit = '21000'; // Standard transfer
       // chainId is REQUIRED and folded into the ML-DSA-87 SigningHash for replay
-      // protection — fetch it from the node (NCOG testnet returns 2479 / 0x9af).
+      // protection — fetch it from the node (NCOG testnet returns 2570 / 0xa0a).
       const chainId = await this.provider.getChainId();
       
       // Create transaction
