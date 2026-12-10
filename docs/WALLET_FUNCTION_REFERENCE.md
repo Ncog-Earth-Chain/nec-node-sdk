@@ -199,7 +199,7 @@ const txHash = await signer.sendTransaction({
   gasLimit: '21000',
   gasPrice: '100000900', // optional — auto-filled from eth_gasPrice if omitted
   nonce: 0,              // optional — auto-filled from eth_getTransactionCount if omitted
-  chainId: 2479          // optional — auto-filled from eth_chainId if omitted
+  chainId: 2570          // optional — auto-filled from eth_chainId if omitted
 });
 ```
 
@@ -250,7 +250,7 @@ const txHash = await signer.sendTransaction({
   gasLimit: '21000',
   gasPrice: '100000900',
   nonce: 0,
-  chainId: 2479
+  chainId: 2570
 });
 ```
 

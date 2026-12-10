@@ -10,8 +10,12 @@
 import { Provider, Wallet, signTransactionMLDSA87, etherToWeiHex } from 'necjs';
 
 const RPC_URL = 'http://127.0.0.1:18545';
-// NCOG's chainId. You can also fetch it at runtime with provider.getChainId().
-const CHAIN_ID = 2479;
+// NCOG testnet's chainId, 2570 (0xa0a) -- it is `TestNetworkID` in the node's own
+// ncogearthchain/rules.go. Prefer fetching it at runtime with provider.getChainId(), because this
+// value is folded into the ML-DSA-87 SigningHash: a transaction signed for the wrong chainId is
+// rejected outright, it does not merely fail to broadcast. (The retired deployment answered 2479 /
+// 0x9af; that number was never a network id in the node source and must not be used.)
+const CHAIN_ID = 2570;
 // Placeholder — DO NOT use in production. Replace with a real ML-DSA-87 private key hex.
 const PRIVATE_KEY = '0xYOUR_ML_DSA_87_PRIVATE_KEY_HEX';
 const RECIPIENT = '0x0987654321098765432109876543210987654321';

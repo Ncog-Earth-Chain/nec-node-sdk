@@ -379,7 +379,7 @@ interface TransactionArgs {
   to?: string;              // Recipient address
   value?: string;           // Amount to send in wei
   data?: string;            // Transaction data (for smart contracts)
-  chainId: number;          // NCOG Earth Chain testnet (0x9af); REQUIRED, bound into the ML-DSA-87 SigningHash
+  chainId: number;          // NCOG Earth Chain testnet = 2570 (0xa0a); REQUIRED, bound into the ML-DSA-87 SigningHash
 }
 ```
 
@@ -430,7 +430,7 @@ const transactionArgs = {
   to: "0x742d35Cc6634C0532925a3b8D4C9db96C4b4d8b6",
   value: "0x00",              // 0 (no value)
   data: "0x",                 // No data
-  chainId: 2479               // NCOG Earth Chain testnet (0x9af); REQUIRED, bound into the ML-DSA-87 SigningHash
+  chainId: 2570               // NCOG Earth Chain testnet (0xa0a); REQUIRED, bound into the ML-DSA-87 SigningHash
 };
 
 const privateKey = "a1b2c3d4e5f6..."; // Your private key
@@ -566,7 +566,7 @@ class WalletService {
         to: toAddress,
         value: amount,
         data: "0x",
-        chainId: 2479 // NCOG Earth Chain testnet (0x9af); REQUIRED, bound into the ML-DSA-87 SigningHash
+        chainId: 2570 // NCOG Earth Chain testnet (0xa0a); REQUIRED, bound into the ML-DSA-87 SigningHash
       };
 
       const signedTx = await WalletModule.signTransactionMobile(txArgs, privateKey);

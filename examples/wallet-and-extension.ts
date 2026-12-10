@@ -7,7 +7,10 @@
 import { Provider, Wallet, ExtensionSigner, type InjectedProvider } from 'necjs';
 
 const RPC_URL = 'http://127.0.0.1:18545';
-const CHAIN_ID = 2479;
+// NCOG testnet = 2570 (0xa0a), `TestNetworkID` in the node's ncogearthchain/rules.go. Prefer
+// provider.getChainId() at runtime: chainId is folded into the ML-DSA-87 SigningHash, so a wrong
+// value is rejected, not merely unroutable. The retired deployment answered 2479 / 0x9af.
+const CHAIN_ID = 2570;
 const RECIPIENT = '0x0987654321098765432109876543210987654321';
 
 // ---- Path A: local Wallet signing ----
