@@ -11,7 +11,7 @@
  * Currency on NCOG Earth Chain is NEC.
  */
 
-import { Provider, Ddb, type DdbRow } from 'necjs';
+import { Provider, Ddb, type DdbRow } from '@ncog/necjs';
 
 // --- Placeholders — replace with real values -------------------------------
 const RPC_URL = 'http://127.0.0.1:18545';

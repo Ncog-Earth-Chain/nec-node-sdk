@@ -20,7 +20,7 @@ import {
   validateContractDefinition,
   isRowLockEligible,
   type ContractDefinition,
-} from 'necjs';
+} from '@ncog/necjs';
 
 // --- Placeholders — replace with real values -------------------------------
 const RPC_URL = 'http://127.0.0.1:18545';

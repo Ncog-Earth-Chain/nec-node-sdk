@@ -1,9 +1,11 @@
 /** Node-only application entry: supply real authority, signer/key provider, resolver and encrypted store.
  * No embedded keys, implicit source, RPC URL, host policy, live action or automatic SQL replay.
  */
-import { createDdbPrivateReferenceClient, type DdbPrivateReferenceClientOptions,
-  type DdbPrivateReferencePrepareInput } from '../src/ddb-private-client-node';
-import { createDdbNodePrivateRetryStore, type DdbNodePrivateRetryStoreOptions } from '../src/ddb-private-retry-node';
+import {
+  createDdbPrivateReferenceClient, type DdbPrivateReferenceClientOptions,
+  type DdbPrivateReferencePrepareInput,
+  createDdbNodePrivateRetryStore, type DdbNodePrivateRetryStoreOptions,
+} from '@ncog/necjs';
 
 /** Compose actual encrypted persistence; all authority, key and filesystem choices are supplied. */
 export function createPrivateClient(options: Omit<DdbPrivateReferenceClientOptions, 'store'>,
