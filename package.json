@@ -78,6 +78,7 @@
     "gate:skips": "node .github/scripts/skip-ledger-gate.cjs",
     "gate:sigv2": "node .github/scripts/sigv2-replay-gate.cjs",
     "pq:gate": "node scripts/pq-gate-or-explain.cjs",
+    "typecheck:examples": "tsc -p tsconfig.examples.json",
     "lint": "eslint src --ext .ts",
     "prepublishOnly": "npm test && npm run build && npm run gate:sigv2 && npm run pq:gate"
   },

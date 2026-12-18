@@ -22,12 +22,15 @@ on:
 # (Unmutated, the same command on the same clean-room clone: 14 skipped, 21 passed, 35 total, exit 0.)
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
-
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' && github.ref != 'refs/heads/main' }}
 jobs:
   build:
     runs-on: ubuntu-latest
+    # Bounded because GitHub's default is 360 minutes. This repository is PUBLIC, so
+    # standard-runner minutes are free and unlimited -- this bounds a wedged job's wall
+    # clock and queue slot, not a bill. Value from measurement: max 112s over 10 runs per matrix leg.
+    timeout-minutes: 15
 
     # A MATRIX HERE IS NOT DECORATION. This package declares `engines.node: ">=16.0.0"` and is consumed
     # from three different runtimes (node via dist/index.cjs.js, browser, react-native). Both legs were
@@ -213,6 +216,32 @@ jobs:
       # It runs AFTER the build and loads dist/index.cjs.js on purpose: dist/ is what npm publishes and
       # no test in this repo loads it. `prepublishOnly` runs it too, so this gate is also the last
       # thing standing between the signer and the registry.
+      # The examples are the copy-paste surface: they are what a developer pastes into their own
+      # project first. Nothing gated them until now, and all eight were broken in a way no other
+      # step here could see:
+      #
+      #   - five imported `from 'necjs'` -- a DIFFERENT, abandoned package (1.3.8). The published
+      #     name is `@ncog/necjs`. Pasting one installed the wrong package and got a wholly different
+      #     API, while the README alongside it said `@ncog/necjs` and was right.
+      #   - three imported `'../src/...'` -- a relative path into a directory a consumer does not
+      #     have. Every symbol they reached for is exported from the package index, so the path was
+      #     gratuitous; it also dragged src/ into this compile despite `exclude`, surfacing one
+      #     spurious error in src/ddb-private-client.ts that the real build (`npx tsc --noEmit`)
+      #     does not report.
+      #
+      # `tsconfig.examples.json` is keyed on `@ncog/necjs` -- the name a developer types -- and NOT on
+      # a bare `necjs`, which is what let the first class of breakage typecheck green for as long as
+      # it did. The alias was the mask, so the alias is part of the fix.
+      #
+      # Proven able to fail before this pass was trusted: reverting one import to `from 'necjs'`
+      # gives `error TS2307: Cannot find module 'necjs' or its corresponding type declarations`,
+      # exit 2. A gate that cannot fail is not a gate.
+      #
+      # It runs after the build on purpose -- the alias resolves to dist/index.d.ts, so this also
+      # asserts the built .d.ts actually exports everything the examples claim it does.
+      - name: Typecheck (examples, against the published package name)
+        run: npm run typecheck:examples
+
       - name: SigV2 replay-protection gate (dist/)
         run: node .github/scripts/sigv2-replay-gate.cjs
 
@@ -220,6 +249,10 @@ jobs:
     # Separate required job: consumers retain the existing Node engine range,
     # while this opted-in transport must prove actual hybrid TLS negotiation.
     runs-on: ubuntu-latest
+    # Bounded because GitHub's default is 360 minutes. This repository is PUBLIC, so
+    # standard-runner minutes are free and unlimited -- this bounds a wedged job's wall
+    # clock and queue slot, not a bill. Value from measurement: max 58s over 7 runs.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0

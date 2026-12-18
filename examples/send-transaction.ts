@@ -7,7 +7,7 @@
  *
  * Run against your own node; replace the placeholder private key with a real ML-DSA-87 key.
  */
-import { Provider, Wallet, signTransactionMLDSA87, etherToWeiHex } from 'necjs';
+import { Provider, Wallet, signTransactionMLDSA87, etherToWeiHex } from '@ncog/necjs';
 
 const RPC_URL = 'http://127.0.0.1:18545';
 // NCOG testnet's chainId, 2570 (0xa0a) -- it is `TestNetworkID` in the node's own

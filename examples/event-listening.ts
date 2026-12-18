@@ -1,5 +1,4 @@
-import { Contract } from '../src/contract';
-import { Provider } from '../src/provider';
+import { Contract, Provider } from '@ncog/necjs';
 
 // Example ABI with events
 const contractABI = [

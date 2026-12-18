@@ -7,7 +7,7 @@
  *
  * Replace the placeholder private key and bytecode with your own.
  */
-import { Provider, Wallet, Contract } from 'necjs';
+import { Provider, Wallet, Contract } from '@ncog/necjs';
 
 const RPC_URL = 'http://127.0.0.1:18545';
 const DEPLOYER_PRIVATE_KEY = '0xYOUR_ML_DSA_87_PRIVATE_KEY_HEX';

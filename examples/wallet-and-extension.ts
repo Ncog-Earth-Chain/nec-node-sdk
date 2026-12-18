@@ -4,7 +4,7 @@
  *   B) Browser extension wallet — an InjectedProvider signs via ExtensionSigner; the key stays in
  *      the extension and the user approves each transaction.
  */
-import { Provider, Wallet, ExtensionSigner, type InjectedProvider } from 'necjs';
+import { Provider, Wallet, ExtensionSigner, type InjectedProvider } from '@ncog/necjs';
 
 const RPC_URL = 'http://127.0.0.1:18545';
 // NCOG testnet = 2570 (0xa0a), `TestNetworkID` in the node's ncogearthchain/rules.go. Prefer

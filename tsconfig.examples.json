@@ -6,7 +6,7 @@
     "noImplicitAny": false,
     "skipLibCheck": true,
     "baseUrl": ".",
-    "paths": { "necjs": ["./dist/index.d.ts"] }
+    "paths": { "@ncog/necjs": ["./dist/index.d.ts"] }
   },
   "include": ["examples/**/*.ts"],
   "exclude": ["dist", "node_modules", "tests", "src"]
