@@ -24,7 +24,7 @@ Node 18 or newer (the examples use the built-in `fetch`).
 Set the endpoint once:
 
 ```bash
-export NCOG_RPC=https://<your-testnet-host>/rpc
+export NCOG_RPC=https://chain-api-test.ncog.earth/rpc
 ```
 
 Ask whoever runs the testnet for the host. The examples below assume `NCOG_RPC` is set.
@@ -101,7 +101,7 @@ Keep `rawRpc` around. You will use it for every exact number in this guide.
 ## 4. Get testnet funds
 
 ```js
-const res = await fetch('https://<your-testnet-host>/faucet', {
+const res = await fetch('https://chain-api-test.ncog.earth/faucet', {
   method: 'POST',
   headers: { 'content-type': 'application/json' },
   body: JSON.stringify({ address: w.address }),
@@ -129,6 +129,19 @@ console.log(balHex, '=', BigInt(balHex) / 10n ** 18n, 'NEC');
 arrived after 5s
 0x4563918244f40000 = 5 NEC
 ```
+
+**If you get a 429**, that is the faucet's own limiter, not an error in your code. It gives **5 NEC**,
+**once per address per day**, with a per-source-IP hourly limit and a global daily cap. The response
+body says which one you hit:
+
+```
+429 {"error":"this address already claimed; try again in about 19h"}
+429 {"error":"too many claims from this address range this hour"}
+429 {"error":"the faucet has reached its daily cap; try tomorrow"}
+```
+
+5 NEC is enough for many transactions and many DDB writes — a write costs a fraction of a NEC — so one
+claim should carry you through this guide and well past it.
 
 ---
 
@@ -230,6 +243,88 @@ adds up to the cent.
 
 ---
 
+## 7. Write to the decentralized database
+
+A read needs nothing. A **write** needs three things, and the third is the one people miss.
+
+```js
+const { Ddb, generateMLDSAKeyPair, mldsaPublicKeyToAddress } = require('@ncog/necjs');
+const ddb = new Ddb(provider);
+
+const definition = {
+  contract_name: 'mydb',
+  contract_address: myAddress,
+  author: myAddress,                 // REQUIRED — a contract must declare its deploying account
+  version: '1.0.0',
+  schema: { tables: [{ name: 'kv', columns: [
+    { name: 'k', type: 'text', constraints: ['primary key', 'not null'] },
+    { name: 'v', type: 'text', constraints: ['not null'] },
+  ] }] },
+  procedures: [],
+  roles: [],                          // a string[], NOT an object. There is no `permissions` field.
+};
+
+const { requestId, commitTxHash } =
+  await ddb.submitOperationSigned(myPrivateKey, 'createschema', 'mydb', definition);
+```
+
+**You sign; the endpoint never holds your key.** The public node is a key-less ingress: it relays your
+signed operation to a committee member and returns that member's answer verbatim. Your ML-DSA-87
+signature covers the operation end to end.
+
+### Then check that it landed. This step is not optional.
+
+`submitOperationSigned` returns a `requestId` **and** a `commitTxHash` **whether or not the operation
+applies**. Stop there and you cannot tell the two apart — a write by an under-funded account comes back
+looking exactly like a success, while nothing was written and no error was raised anywhere.
+
+```js
+let st;
+for (let i = 0; i < 40; i++) {                   // ~60 s; a commit normally lands in about 1 s
+  st = await provider.send('ddb_getCommitStatus', [commitTxHash]);
+  if (st.status === 'applied' || st.status === 'skipped') break;
+  await new Promise(r => setTimeout(r, 1500));   // 'unknown' = no verdict YET, so keep asking
+}
+if (st.status !== 'applied') throw new Error(`write did not land: ${st.status} ${st.reason || ''}`);
+```
+
+```
+{ status: 'applied', durable: true, durableBlockNumber: '62921',
+  readToken: '62921', blockNumber: '62921' }
+```
+
+**The success value is `applied`. There is no `committed`.** The status is one of exactly three:
+
+| status | meaning |
+|---|---|
+| `applied` | included at block validity — the write is authoritative on chain. This is success. |
+| `skipped` | excluded on **every** node; the write did **not** happen. `reason` tells you what to do: `unpayable_gas`, `state_chain_break`, `signed_prior_mismatch`, `row_lock_lost` → resubmit. `already_applied`, `replay` → the effect landed elsewhere. `constraint_violation`, `no_apply_sql` → attributable; do **not** resubmit unchanged. |
+| `unknown` | this node has **no verdict** — not finalized yet, outside the retention window, or the node restarted. Neither outcome; poll again. |
+
+`ddb_getCommitStatus` takes the **commit tx hash**, not the `requestId`. This is also why
+`submitOperationSigned` is the method to use rather than the five older convenience wrappers — those
+discard the commit hash, which puts this check out of reach. `durable: true` is stronger than `applied`
+alone: the write is past the group-durable point, not merely in a valid block. `readToken` is the
+version token for a read-your-write follow-up.
+
+### What a write costs, and what to watch for
+
+- **You** pay the DDB charge for the operation; the committee member pays the commit transaction's own
+  gas. If you cannot cover the charge, the operation is skipped **deterministically on every node** —
+  `reason: 'unpayable_gas'`. 5 NEC from the faucet is ample.
+- Leave `preimageVersion` alone. The default `'auto'` asks the node and signs **v1** on this testnet,
+  which is what it validates. Forcing `2` gets every operation refused with
+  `caller signature verification failed`, which reads like a key problem and is a version mismatch.
+- `validateContractDefinition` will **not** catch a missing `author` or `roles` given as an object: it
+  returned `{"eligible":true,"errors":[]}` for a definition missing both, and the node refused them one
+  round trip later.
+
+Verified against `https://chain-api-test.ncog.earth` with this exact published package: a freshly
+generated address, funded by the faucet, deployed a contract and had it come back `applied` and
+`durable` in about a second.
+
+---
+
 ## Two things to know about `provider.rpc`
 
 Both are real defects in the published **3.0.1**, both have simple workarounds, and both are worth
@@ -262,6 +357,8 @@ what `rawRpc` is for throughout this guide, and what the faucet and the testnet 
 - A post-quantum account, created client-side, with an ML-DSA-87 key.
 - A signed transaction accepted by a live chain, with its real gas cost measured rather than assumed.
 - A relational JOIN with exact decimal arithmetic, read from chain state without a key.
+- A **client-signed write** to that database through a public endpoint that holds no key of yours —
+  confirmed landed by its commit status, not merely accepted.
 
 ## Where to go next
 
