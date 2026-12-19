@@ -21,8 +21,29 @@ on:
 #
 # (Unmutated, the same command on the same clean-room clone: 14 skipped, 21 passed, 35 total, exit 0.)
 
+# ---------------------------------------------------------------------------------------------------
+# THE GROUP KEY CARRIES THE SHA ON THE TRUNK, so one trunk commit's run is never superseded by the
+# next one to merge. Without the sha every push to main shares a single group, and a concurrency group
+# holds at most ONE in-progress run and ONE pending run -- so a third push silently cancels the pending
+# second one. `cancel-in-progress: false` does NOT protect it: that setting governs runs already IN
+# PROGRESS, while a PENDING run is cancelled whenever a newer run joins its group, whatever the setting
+# says. The result is a commit sitting on main with no verdict of its own.
+#
+# NOT YET OBSERVED IN THIS REPO, and that is the honest reason it is worth fixing cheaply rather than
+# urgently: over every main-branch run the Actions API returns, cancelled-on-main is 0. CI here takes
+# ~101s (median over 10 main runs, max 115s), so two merges must land inside that window to collide at all. It IS live in
+# ncogearthchain, where a run takes ~67 minutes: ten consecutive master commits lost their verdict to
+# this on 2026-12-12, and another on 2026-12-19. This is that fix, applied here before it bites.
+#
+# THE FALSE BRANCH OF cancel-in-progress MUST STAY FALSE. On the trunk the sha already puts every run
+# in its own group, so there is nothing left to cancel; and a workflow_dispatch on the tip shares that
+# sha's group, where it should queue behind the push run rather than kill it. Working branches are
+# deliberately untouched -- they keep the ref-only key and still supersede, which is what you want
+# while iterating on one. `|| 'ref'` is a literal placeholder that is never read as a value: GHA has
+# no ternary, so `cond && A || B` is the idiom, and `&&` binds tighter than `||`.
+# ---------------------------------------------------------------------------------------------------
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/main') && github.sha || 'ref' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/master' && github.ref != 'refs/heads/main' }}
 jobs:
   build:
