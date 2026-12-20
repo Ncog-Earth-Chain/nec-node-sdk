@@ -128,15 +128,53 @@ describe('buildDdbTransaction / ddb_submitSignedTransaction', () => {
     });
   });
 
-  it('refuses two databases and a v1 network before any round', async () => {
-    const { skHex, pub } = await deterministicKey();
+  it('refuses two databases before any round trip', async () => {
+    const { pub } = await deterministicKey();
     expect(() => buildDdbTransaction(
       [transfer[0], { ...transfer[1], schemaName: 'c_00000000000000000000000000000000000000ff' }],
       '0x00000000000000000000000000000000000000a1', pub, { chainId: 0x9af },
     )).toThrow(/ONE database/);
-    const provider: any = { send: () => Promise.resolve('0x') };
-    await expect(new Ddb(provider, { opPreimageVersion: 1 }).submitTransactionSigned(skHex, transfer))
-      .rejects.toThrow(/preimage v2/);
+  });
+
+  // This assertion replaces one that required the opposite ("rejects /preimage v2/"). The refusal was
+  // wrong: the node parameterizes txnCommitment, appendTxnMember and checkTxnShape by the preimage and
+  // stamps with currentOpPreimage(), so a v1 network accepts a v1 transaction. Keeping the refusal tied
+  // ddb-transactions to activating ddb-op-preimage-v2, which breaks installed wallet builds.
+  it('signs under v1 on a v1 network instead of refusing it', async () => {
+    const { skHex, pub, mldsa } = await deterministicKey();
+    const sent: any[] = [];
+    const provider: any = {
+      send: (method: string, params: any[]) => {
+        sent.push({ method, params });
+        return Promise.resolve(method === 'eth_chainId' ? '0x9af' : '0xcommit');
+      },
+    };
+    const r = await new Ddb(provider, { opPreimageVersion: 1 })
+      .submitTransactionSigned(skHex, transfer, { timestamp: 1700000000 });
+
+    const envs = sent.find((s) => s.method === 'ddb_submitSignedTransaction').params[0];
+    expect(envs).toHaveLength(2);
+    for (const e of envs) {
+      expect(e.expiry).toBeUndefined();     // a v1 envelope carries neither field,
+      expect(e.keyVersion).toBeUndefined(); // because neither is in the v1 preimage
+    }
+
+    // The decisive check: each signature verifies over the member hash recomputed under V1 -- and the
+    // same operations under v2 give a different id, so this is really the v1 construction and not v2
+    // with the fields omitted.
+    const ops: DdbCanonicalOpV2[] = envs.map((e: any) => ({
+      type: 7, chainId: 0x9af, schemaName: e.schemaName, data: Buffer.from(e.data.slice(2), 'hex'), from: e.from,
+      timestamp: BigInt(e.timestamp), gasLimit: BigInt(e.gasLimit), nonce: BigInt(e.nonce),
+      expiry: BigInt(0), keyVersion: BigInt(0),
+    }));
+    const id = canonicalDdbTxnId(ops, 0, [], 1);
+    expect(hex(id)).toBe(r.id);
+    expect(hex(canonicalDdbTxnId(ops, 0, [], 2))).not.toBe(r.id);
+    envs.forEach((e: any, i: number) => {
+      const h = canonicalDdbTxnMemberHash(ops[i], id, i, 2, 1);
+      expect(hex(h)).toBe(r.operationHashes[i]);
+      expect(mldsa.verify(pub, h, Buffer.from(e.callerSig.slice(2), 'hex'))).toBe(true);
+    });
   });
 
   it('retries a retryable conflict with a fresh read, and stops on any other skip', async () => {
@@ -173,5 +211,70 @@ describe('buildDdbTransaction / ddb_submitSignedTransaction', () => {
   it('classifies skip reasons as the node does (IsRetryableTxnSkip)', () => {
     for (const r of ['txn_read_conflict', 'txn_read_too_old', 'row_lock_lost', 'state_chain_break']) expect(isRetryableDdbTxnSkip(r)).toBe(true);
     for (const r of ['txn_read_ahead', 'unpayable_gas', 'replay', undefined]) expect(isRetryableDdbTxnSkip(r)).toBe(false);
+  });
+});
+
+/**
+ * A transaction under operation preimage v1.
+ *
+ * These constants are the NODE's, printed by ncogearthchain gossip/ddb/txn_sdk_vectors_test.go
+ * (TestDdbTxnSdkVectors) and copied verbatim -- none is recomputed from src/ddb.ts.
+ *
+ * That emitter is trustworthy for a specific, checked reason: it prints the SAME fixture under v2 as
+ * well, and its v2 output was compared against this SDK's own buildDdbTransaction before any of the v1
+ * numbers below were written down. The v2 arm matched on the id and both member hashes, which is what
+ * makes the v1 arm evidence rather than a second guess from the same source.
+ *
+ * Why v1 transactions exist at all: the node parameterizes txnCommitment, appendTxnMember and block
+ * validity's checkTxnShape by the preimage and stamps with currentOpPreimage(), so a network verifying
+ * v1 accepts a v1 transaction. Signing them is what lets ddb-transactions be activated WITHOUT
+ * ddb-op-preimage-v2, which is client-breaking for already-installed wallet builds.
+ */
+describe('DB-01 transaction vectors under preimage v1 (Go == SDK)', () => {
+  const V1_FROM = '0x07481186602e0d0fc52d75a12332d34d4cd4cefc';
+  const V1_SCHEMA = 'c_0000000000000000000000004d408a368e41a463';
+  // Go marshals a map, so its JSON keys come out sorted: args before procedure. Keep this order.
+  const v1Data = (procedure: string) => ({ args: ['DEL', 'Delhi North', 'IN'], procedure });
+  const v1Members = [
+    { typeName: 'callprocedure' as const, schemaName: V1_SCHEMA, data: v1Data('addStation'), nonce: 7, gasLimit: 200000 },
+    { typeName: 'callprocedure' as const, schemaName: V1_SCHEMA, data: v1Data('renameStation'), nonce: 8, gasLimit: 200000 },
+  ];
+  // No expiry and no keyVersion: they are not in the v1 preimage, and buildDdbOp REFUSES them under
+  // v1 rather than dropping them silently (a caller who thinks it bound an expiry would otherwise be
+  // unprotected and never told). The node's emitter set both and still produced these exact v1
+  // vectors, which is the same fact from the other side: under v1 they contribute nothing.
+  const v1Opts = { chainId: 2570, timestamp: 1766000000, readVersion: 0, reads: [], preimageVersion: 1 as const };
+  const V1_ID = '0x58c286c9a4ff618b9129f52d378c3847889d95d7d32b0e36c83f5974d5dd77c4';
+  const V1_MEMBER_HASHES = [
+    '0x5242c3ae8ab0844a5e1f3b4c381ab7408d1118f7a99d412277531c70172f6c63',
+    '0xd5fe98b438489944634750a2fb4ff96abfa93fe930d7c66c2dcfec27d7c84f33',
+  ];
+
+  it('reproduces the node transaction id and member hashes under v1', () => {
+    const p = buildDdbTransaction(v1Members, V1_FROM, new Uint8Array(32), v1Opts);
+    expect(p.id).toBe(V1_ID);
+    expect(p.members.map((m) => hex(m.hash))).toEqual(V1_MEMBER_HASHES);
+  });
+
+  it('still defaults to v2, so no existing caller changes behaviour', () => {
+    const base = { chainId: 2570, timestamp: 1766000000, expiry: 1766000600, keyVersion: 1, readVersion: 0, reads: [] };
+    const dflt = buildDdbTransaction(v1Members, V1_FROM, new Uint8Array(32), base);
+    const v2 = buildDdbTransaction(v1Members, V1_FROM, new Uint8Array(32), { ...base, preimageVersion: 2 });
+    expect(dflt.id).toBe(v2.id);
+    expect(dflt.id).not.toBe(V1_ID);
+  });
+
+  it('refuses expiry and keyVersion under v1 rather than signing without them', () => {
+    for (const extra of [{ expiry: 1766000600 }, { keyVersion: 1 }]) {
+      expect(() => buildDdbTransaction(v1Members, V1_FROM, new Uint8Array(32), { ...v1Opts, ...extra }))
+        .toThrow(/signed only under operation preimage v2/);
+    }
+  });
+
+  it('binds the member header under v1 too: index and count change the signed hash', () => {
+    const p = buildDdbTransaction(v1Members, V1_FROM, new Uint8Array(32), v1Opts);
+    expect(hex(p.members[0].hash)).not.toBe(hex(p.members[1].hash));
+    const one = buildDdbTransaction([v1Members[0]], V1_FROM, new Uint8Array(32), v1Opts);
+    expect(one.id).not.toBe(V1_ID); // a different member count is a different transaction
   });
 });
