@@ -307,6 +307,19 @@ discard the commit hash, which puts this check out of reach. `durable: true` is 
 alone: the write is past the group-durable point, not merely in a valid block. `readToken` is the
 version token for a read-your-write follow-up.
 
+**Do not reach for `waitForEndorsement` here — against the public endpoint it cannot work.** It and
+`getEndorsementStatus` track the *endorsement round*, which lives on a committee member; the public
+node relays your signed operation and holds no endorsement state of its own. Measured on
+`https://chain-api-test.ncog.earth`, a `createSchemaSigned` whose deploy **succeeded** answered
+
+```
+RPC Error: endorsement request not found (code: -32000)
+```
+
+so the failure is reported by the tracking call, about a write that landed. Poll
+`ddb_getCommitStatus` on the commit hash instead — and if you are on one of the convenience wrappers
+that returns only a `requestId`, that is the second reason to move to `submitOperationSigned`.
+
 ### What a write costs, and what to watch for
 
 - **You** pay the DDB charge for the operation; the committee member pays the commit transaction's own
