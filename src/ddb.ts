@@ -745,7 +745,23 @@ function ddbCheckTxnShape(nOps: number, reads: DdbTxnRead[]): void {
  * The members are hashed WITHOUT their headers (the header carries this id). Pinned against the node's
  * TestTransactionVectors in tests/ddb-transaction.test.ts.
  */
-export function canonicalDdbTxnId(members: DdbCanonicalOpV2[], readVersion: number | bigint, reads: DdbTxnRead[]): Uint8Array {
+/**
+ * A transaction member's operation preimage under `version`. Every v2 field is carried on
+ * {@link DdbCanonicalOpV2}, and the v1 encoding simply reads fewer of them -- so one op shape
+ * serves both and the two txn functions below differ only by which builder they call.
+ */
+function ddbTxnMemberOpBytes(op: DdbCanonicalOpV2, version: DdbOpPreimageVersion): Uint8Array {
+  return version === 1
+    ? canonicalDdbOperationBytes(op.type, op.schemaName, op.data, op.from, op.timestamp, op.gasLimit, op.nonce)
+    : canonicalDdbOperationBytesV2(op);
+}
+
+export function canonicalDdbTxnId(
+  members: DdbCanonicalOpV2[],
+  readVersion: number | bigint,
+  reads: DdbTxnRead[],
+  version: DdbOpPreimageVersion = 2,
+): Uint8Array {
   ddbCheckTxnShape(members.length, reads);
   const enc = new TextEncoder();
   const parts: Uint8Array[] = [
@@ -756,7 +772,7 @@ export function canonicalDdbTxnId(members: DdbCanonicalOpV2[], readVersion: numb
     parts.push(ddbLenPrefixed(enc.encode(r.table ?? '')), ddbU32BE(pk.length));
     for (const v of pk) parts.push(Uint8Array.of(v === null ? 0 : 1), ddbLenPrefixed(enc.encode(v ?? '')));
   }
-  for (const m of members) parts.push(canonicalDdbOperationHashV2(m));
+  for (const m of members) parts.push(keccak_256(ddbTxnMemberOpBytes(m, version)));
   return keccak_256(ddbConcat(...parts));
 }
 
@@ -765,10 +781,18 @@ export function canonicalDdbTxnId(members: DdbCanonicalOpV2[], readVersion: numb
  * canonicalDdbOperationBytesV2(op) || "NEC-DDB-TXN-MEMBER\x01" || id || u32BE(index) || u32BE(count)
  * (Go appendTxnMember). The read set is not repeated here; the id binds it.
  */
-export function canonicalDdbTxnMemberHash(op: DdbCanonicalOpV2, id: Uint8Array, index: number, count: number): Uint8Array {
+export function canonicalDdbTxnMemberHash(
+  op: DdbCanonicalOpV2,
+  id: Uint8Array,
+  index: number,
+  count: number,
+  version: DdbOpPreimageVersion = 2,
+): Uint8Array {
   if (id.length !== 32) throw new Error(`invalid transaction id length: ${id.length} (expected 32)`);
   if (!(index >= 0 && index < count)) throw new Error(`member index ${index} is outside 0..${count - 1}`);
-  return keccak_256(ddbConcat(canonicalDdbOperationBytesV2(op), DDB_TXN_MEMBER_TAG, id, ddbU32BE(index), ddbU32BE(count)));
+  return keccak_256(ddbConcat(
+    ddbTxnMemberOpBytes(op, version), DDB_TXN_MEMBER_TAG, id, ddbU32BE(index), ddbU32BE(count),
+  ));
 }
 
 /**
@@ -1287,6 +1311,20 @@ export interface DdbTxnOptions {
   keyVersion?: number | bigint;
   readVersion?: number | bigint | string;
   reads?: DdbTxnRead[];
+  /**
+   * Which operation preimage the members are signed under. Defaults to 2, which is what this
+   * function has always done.
+   *
+   * A transaction is NOT a v2-only construction on the node: txnCommitment, appendTxnMember and
+   * block validity's checkTxnShape all take the preimage as a parameter, StampTransaction passes
+   * currentOpPreimage(), and the member header enters through the ordinary preimage builder. So a
+   * network verifying v1 accepts a v1 transaction. Under v1 `expiry` and `keyVersion` are not part
+   * of the signed preimage at all, so setting them changes nothing (verified: the v1 vectors are
+   * byte-identical with and without them).
+   *
+   * {@link Ddb.submitTransactionSigned} resolves this from the node and does not need it set.
+   */
+  preimageVersion?: DdbOpPreimageVersion;
 }
 
 /** A transaction member ready to sign: the hash to sign AS-IS, and its envelope (without callerSig). */
@@ -1303,9 +1341,13 @@ export interface DdbPreparedTxn {
 
 /**
  * Build a DB-01 transaction ready to sign, without signing it (the StampTransaction the node runs for a
- * local client, reimplemented). Transactions are signed under operation preimage v2 only. Sign every
- * member's `hash`, then submit all members together with {@link Ddb.submitSignedTransaction}. The node
- * applies them all or none, and only if no row in `reads` was written after `readVersion`.
+ * local client, reimplemented). Sign every member's `hash`, then submit all members together with
+ * {@link Ddb.submitSignedTransaction}. The node applies them all or none, and only if no row in
+ * `reads` was written after `readVersion`.
+ *
+ * `opts.preimageVersion` picks the preimage the members are signed under and defaults to 2. Pass 1 on
+ * a network that verifies v1 -- the node accepts a v1 transaction (see {@link DdbTxnOptions}).
+ * {@link Ddb.submitTransactionSigned} resolves it from the node for you.
  */
 export function buildDdbTransaction(
   members: DdbTxnMemberSpec[],
@@ -1318,16 +1360,22 @@ export function buildDdbTransaction(
   const rv = ddbU64('readVersion', typeof opts.readVersion === 'string' ? BigInt(opts.readVersion) : (opts.readVersion ?? 0));
   if (rv > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error(`DDB readVersion ${rv} does not fit the JSON number the node reads`);
   const timestamp = opts.timestamp ?? Math.floor(Date.now() / 1000);
+  const version: DdbOpPreimageVersion = opts.preimageVersion ?? 2;
   const built = members.map((m) => {
     const p = buildDdbOp(m.typeName, m.schemaName, m.data, from, callerPubKey, {
-      preimageVersion: 2, chainId: opts.chainId, timestamp, expiry: opts.expiry, keyVersion: opts.keyVersion,
+      preimageVersion: version, chainId: opts.chainId, timestamp, expiry: opts.expiry, keyVersion: opts.keyVersion,
       gasLimit: m.gasLimit, nonce: m.nonce,
     });
     const e = p.envelope;
     const op: DdbCanonicalOpV2 = {
       type: DDB_OP_TYPE[m.typeName], chainId: opts.chainId as number | bigint | string, schemaName: e.schemaName,
       data: ddbHexToBytes(e.data), from, timestamp: BigInt(e.timestamp), gasLimit: BigInt(e.gasLimit),
-      nonce: BigInt(e.nonce), expiry: BigInt(e.expiry as string), keyVersion: BigInt(e.keyVersion as string),
+      nonce: BigInt(e.nonce),
+      // Under v1 the envelope carries neither field (they are not in the v1 preimage, and buildDdbOp
+      // refuses a caller that supplies them), so there is nothing to convert. 0 is a placeholder the
+      // v1 encoder never reads -- ddbTxnMemberOpBytes dispatches on `version`, not on these.
+      expiry: e.expiry !== undefined ? BigInt(e.expiry as string) : BigInt(0),
+      keyVersion: e.keyVersion !== undefined ? BigInt(e.keyVersion as string) : BigInt(0),
     };
     return { op, envelope: e };
   });
@@ -1339,7 +1387,7 @@ export function buildDdbTransaction(
         `${db(built[0])}: a transaction is ONE database's (nothing is atomic across two databases)`);
     }
   });
-  const id = canonicalDdbTxnId(built.map((b) => b.op), rv, reads);
+  const id = canonicalDdbTxnId(built.map((b) => b.op), rv, reads, version);
   const idHex = '0x' + ddbBytesToHex(id);
   return {
     id: idHex,
@@ -1356,7 +1404,7 @@ export function buildDdbTransaction(
           });
         }
       }
-      return { hash: canonicalDdbTxnMemberHash(b.op, id, i, built.length), envelope: { ...b.envelope, txn } };
+      return { hash: canonicalDdbTxnMemberHash(b.op, id, i, built.length, version), envelope: { ...b.envelope, txn } };
     }),
   };
 }
@@ -1695,8 +1743,9 @@ export class Ddb {
 
   /**
    * Sign a DB-01 transaction with `signer` and submit it via ddb_submitSignedTransaction: its members
-   * apply together in one commit, or none do. Transactions are signed under operation preimage v2, so
-   * this refuses on a network where ddb-op-preimage-v2 is not active yet. Returns the transaction id,
+   * apply together in one commit, or none do. The members are signed under the preimage the NETWORK
+   * verifies, asked of the node unless `opts.preimageVersion` names one: a network on v1 takes a v1
+   * transaction, so this no longer requires ddb-op-preimage-v2. Returns the transaction id,
    * the commit tx hash (feed it to waitForCommitted / getCommitStatus), and each member's signed hash.
    * A skip whose reason passes {@link isRetryableDdbTxnSkip} means "re-read and try again"; use
    * {@link runTransaction} to do that in a loop.
@@ -1710,13 +1759,16 @@ export class Ddb {
     const signer = toDdbSigner(signerLike);
     const from = await signer.getAddress();
     const pub = await signer.getPublicKey();
-    const version = await this.resolveOpPreimageVersion(this.options.opPreimageVersion ?? 'auto');
-    if (version !== 2) {
-      throw new Error('DDB transactions are signed under operation preimage v2, and this network does not verify v2 yet ' +
-        `(${DDB_OP_PREIMAGE_V2_FEATURE} is not active)`);
-    }
+    // The version the network VERIFIES, asked of the node -- not assumed. This used to refuse
+    // anything but 2, on the premise that a transaction is a v2 construction. It is not: the node
+    // parameterizes txnCommitment, appendTxnMember and checkTxnShape by the preimage and stamps
+    // with currentOpPreimage(), so a v1 network accepts a v1 transaction. Refusing here was what
+    // tied ddb-transactions to activating the CLIENT-BREAKING ddb-op-preimage-v2, which an
+    // already-installed wallet build cannot follow.
+    const version = opts.preimageVersion
+      ?? await this.resolveOpPreimageVersion(this.options.opPreimageVersion ?? 'auto');
     const chainId = opts.chainId ?? (await this.call('eth_chainId'));
-    const prepared = buildDdbTransaction(members, from, pub, { ...opts, chainId });
+    const prepared = buildDdbTransaction(members, from, pub, { ...opts, chainId, preimageVersion: version });
     const sigs: Uint8Array[] = [];
     for (const m of prepared.members) sigs.push(await signer.signDdbHash(m.hash));
     return this.submitSignedTransaction(prepared, sigs);

@@ -28,6 +28,9 @@ const RPC_URL = 'http://127.0.0.1:18545';
 const PRIVATE_KEY = '0xREPLACE_WITH_YOUR_ML_DSA_87_PRIVATE_KEY';
 // The address this contract will live at (used to derive the db_name for later calls).
 const CONTRACT_ADDRESS = '0x0000000000000000000000000000000000abcdef';
+// The deploying account's own address — the address PRIVATE_KEY derives to
+// (mldsaPublicKeyToAddress(mldsaPrivateKeyToPublicKey(PRIVATE_KEY))).
+const DEPLOYER_ADDRESS = '0x0000000000000000000000000000000000000000';
 // ---------------------------------------------------------------------------
 
 async function main(): Promise<void> {
@@ -41,6 +44,12 @@ async function main(): Promise<void> {
   const definition: ContractDefinition = {
     contract_name: 'balances',
     contract_address: CONTRACT_ADDRESS,
+    // REQUIRED for a deploy, and the type cannot say so: `author` is optional on
+    // ContractDefinition because an UPGRADE does not carry one, but gossip/ddb/authz.go refuses a
+    // createschema whose author is empty ("contract must declare an author"), and then refuses one
+    // whose author is not the caller ("deployer must be the author"). validateContractDefinition
+    // does NOT catch either, so omitting this costs you a network round trip to find out.
+    author: DEPLOYER_ADDRESS,
     version: '1.0.0',
     description: 'Per-account NEC balances with per-row parallel writes.',
     schema: {
