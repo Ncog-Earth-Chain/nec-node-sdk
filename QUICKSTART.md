@@ -24,7 +24,7 @@ Node 18 or newer (the examples use the built-in `fetch`).
 Set the endpoint once:
 
 ```bash
-export NCOG_RPC=https://chain-api-test.ncog.earth/rpc
+export NCOG_RPC=https://chain-api-test.ncog.com/rpc
 ```
 
 Ask whoever runs the testnet for the host. The examples below assume `NCOG_RPC` is set.
@@ -101,7 +101,7 @@ Keep `rawRpc` around. You will use it for every exact number in this guide.
 ## 4. Get testnet funds
 
 ```js
-const res = await fetch('https://chain-api-test.ncog.earth/faucet', {
+const res = await fetch('https://chain-api-test.ncog.com/faucet', {
   method: 'POST',
   headers: { 'content-type': 'application/json' },
   body: JSON.stringify({ address: w.address }),
@@ -310,7 +310,8 @@ version token for a read-your-write follow-up.
 **Do not reach for `waitForEndorsement` here — against the public endpoint it cannot work.** It and
 `getEndorsementStatus` track the *endorsement round*, which lives on a committee member; the public
 node relays your signed operation and holds no endorsement state of its own. Measured on
-`https://chain-api-test.ncog.earth`, a `createSchemaSigned` whose deploy **succeeded** answered
+`https://chain-api-test.ncog.earth` (the same box, now `chain-api-test.ncog.com`), a
+`createSchemaSigned` whose deploy **succeeded** answered
 
 ```
 RPC Error: endorsement request not found (code: -32000)
@@ -332,7 +333,8 @@ that returns only a `requestId`, that is the second reason to move to `submitOpe
   returned `{"eligible":true,"errors":[]}` for a definition missing both, and the node refused them one
   round trip later.
 
-Verified against `https://chain-api-test.ncog.earth` with this exact published package: a freshly
+Verified against `https://chain-api-test.ncog.earth` (the same box, now
+`chain-api-test.ncog.com`) with this exact published package: a freshly
 generated address, funded by the faucet, deployed a contract and had it come back `applied` and
 `durable` in about a second.
 

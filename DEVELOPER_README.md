@@ -700,7 +700,7 @@ The project uses Jest for testing with the following configuration:
 
 ### Resources
 
-- **NCOG Earth Chain Website**: [https://ncog.earth](https://ncog.earth)
+- **NCOG Earth Chain Website**: [https://ncog.com](https://ncog.com)
 - **GitHub Repository**: [https://github.com/Ncog-Earth-Chain/nec-node-sdk](https://github.com/Ncog-Earth-Chain/nec-node-sdk)
 - **npm Package**: [https://www.npmjs.com/package/@ncog/necjs](https://www.npmjs.com/package/@ncog/necjs)
 

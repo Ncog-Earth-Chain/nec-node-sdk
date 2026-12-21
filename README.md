@@ -415,7 +415,7 @@ See the [DDB Function Reference](docs/DDB_FUNCTION_REFERENCE.md) for the full `D
 
 ### Resources
 
-- **NCOG Earth Chain Website**: [https://ncog.earth](https://ncog.earth)
+- **NCOG Earth Chain Website**: [https://ncog.com](https://ncog.com)
 - **GitHub Repository**: [https://github.com/Ncog-Earth-Chain/nec-node-sdk](https://github.com/Ncog-Earth-Chain/nec-node-sdk)
 - **npm Package**: [https://www.npmjs.com/package/@ncog/necjs](https://www.npmjs.com/package/@ncog/necjs)
 

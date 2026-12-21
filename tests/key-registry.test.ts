@@ -8,7 +8,7 @@
 // The suite tagged LIVE runs the SDK's own calldata through the DEPLOYED node with eth_call (plus
 // eth_call state overrides to stage guardian state), so the node's Go ML-DSA verifier and Go digest
 // are what accept or reject the JS-built bytes. Set NEC_LIVE_RPC to enable, e.g.
-//   NEC_LIVE_RPC=https://api.dsuite.ncog.earth/chain-rpc npx jest tests/key-registry.test.ts
+//   NEC_LIVE_RPC=https://api.dsuite.ncog.com/chain-rpc npx jest tests/key-registry.test.ts
 
 import { keccak_256 } from '@noble/hashes/sha3';
 import {

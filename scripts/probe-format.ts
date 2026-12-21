@@ -4,7 +4,7 @@ import axios from 'axios';
 import { keccak_256 } from '@noble/hashes/sha3';
 import { privateKeyToAddress, __test } from '../src/tx-signer';
 
-const RPC = process.env.NCOG_RPC || 'https://api.dsuite.ncog.earth/chain-rpc';
+const RPC = process.env.NCOG_RPC || 'https://api.dsuite.ncog.com/chain-rpc';
 const { rlpEncode, intToMinimalBytes, hexToBytes, bytesToHex } = __test;
 
 async function rpc(method: string, params: any[]): Promise<any> {
