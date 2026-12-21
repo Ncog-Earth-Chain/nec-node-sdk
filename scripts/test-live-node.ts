@@ -6,7 +6,7 @@
 import axios from 'axios';
 import { signTransactionMLDSA87, privateKeyToAddress, __test } from '../src/tx-signer';
 
-const RPC = process.env.NCOG_RPC || 'https://api.dsuite.ncog.earth/chain-rpc';
+const RPC = process.env.NCOG_RPC || 'https://api.dsuite.ncog.com/chain-rpc';
 const { bytesToHex } = __test;
 
 async function rpc(method: string, params: any[]): Promise<any> {
