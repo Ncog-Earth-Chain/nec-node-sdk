@@ -74,6 +74,6 @@ This document provides an overview of the main modules, classes, and features of
   - [Extension Wallet Integration](EXTENSION_WALLET.md)
 
 - **Entry Point:**
-  - [src/index.ts](../src/index.ts)
+  - [src/index.ts](https://github.com/Ncog-Earth-Chain/nec-node-sdk/blob/main/src/index.ts)
 
 - **For full API and advanced usage, see the GitHub repository.** 
