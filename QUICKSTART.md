@@ -1,10 +1,13 @@
 # Quickstart — your first transaction and your first database read
 
 Fifteen minutes, no wallet install, no local node. You will create a post-quantum account, get testnet
-funds, send a transaction, and run a **relational JOIN** against the chain's decentralized database.
+funds, send a transaction, run a **relational JOIN** against the chain's decentralized database, and
+**write a row into it** that you then read back.
 
-Every command and every output below came from one clean run against the live testnet on **2026-11-26**,
-with `@ncog/necjs@3.0.1` installed from npm. Nothing here is illustrative.
+Nothing here is illustrative. Sections 1-7 came from one clean run against the live testnet on
+**2026-11-26** with `@ncog/necjs@3.0.1` installed from npm. Section 8 was added after a second clean
+run on **2026-12-23** with `@ncog/necjs@3.1.0`, from a fresh account that had never existed before,
+and its block numbers are from that run.
 
 > **This is a disposable testnet.** Chain id **2570**. It can be reset without notice, and its NEC has no
 > value. Do not put anything you care about on it.
@@ -340,6 +343,89 @@ generated address, funded by the faucet, deployed a contract and had it come bac
 
 ---
 
+## 8. Put a row in it — and the identifier changes under you
+
+The contract above has an empty table and **no way to fill it**, which is the trap this section exists
+to remove. There is no `insert` operation. The signable mutations are exactly
+`createschema`, `updateschema`, `deleteschema`, `callprocedure`, `grantrole`, `revokerole` — so **rows
+are written only by calling a procedure the contract declares**. A contract deployed with
+`procedures: []` is a table nobody can ever write to, including its owner.
+
+So declare the procedure at deploy time. `$p_id` and `$p_body` bind the parameters:
+
+```js
+procedures: [{
+  name: 'add_note',
+  params: [{ name: 'p_id', type: 'int' }, { name: 'p_body', type: 'text' }],
+  body: 'INSERT INTO notes (id, body) VALUES ($p_id, $p_body)',
+  access: [],
+}],
+```
+
+Then call it. **The third argument is no longer the contract name.**
+
+```js
+const db = Ddb.deriveDbName(myAddress);        // c_<40 hex>
+
+const call = await ddb.submitOperationSigned(
+  myPrivateKey, 'callprocedure', db,          // <-- db name, NOT 'strangernotes'
+  { procedure: 'add_note', args: ['1', 'hello from a stranger'] });
+```
+
+Pass the contract name here — the same string `createschema` accepted one call earlier — and you get:
+
+```
+operation refused before preview: contract not found for schema strangernotes
+```
+
+which says *contract not found* about a contract that exists and is `applied`. The identifier is what
+is wrong, not the contract. There are **three** forms and each call wants a particular one:
+
+| Call | Identifier | Example |
+|---|---|---|
+| `createschema` | the contract **name** | `strangernotes` |
+| `callprocedure`, `updateschema`, `grantrole`, `revokerole` | the **db name** | `c_5b78…463c` |
+| `select`, `query`, `callReadProcedure` | the **db name** | `c_5b78…463c` |
+| `getSchema` | the contract **address** | `0x5b78…463c` |
+
+`docs/DDB_FUNCTION_REFERENCE.md` lists the same rule per method. `Ddb.deriveDbName(address)` produces
+the db name, and it is `c_` + the address lowercased with `0x` removed — nothing more.
+
+Check it landed exactly as before, then read your own write back with the version token so you cannot
+be served a view from before it:
+
+```js
+let st2;
+for (let i = 0; i < 40; i++) {
+  st2 = await provider.send('ddb_getCommitStatus', [call.commitTxHash]);
+  if (st2.status === 'applied' || st2.status === 'skipped') break;
+  await new Promise(r => setTimeout(r, 1500));
+}
+console.log(await ddb.select(db, 'notes', { limit: 5, minVersion: st2.readToken }));
+```
+
+```
+[ { body: 'hello from a stranger', id: 1 } ]
+```
+
+### The whole path, measured
+
+A brand-new account, this published package, nothing pre-arranged:
+
+```
+[+0.0s] new account 0x5b783936524fea4232776c756f67746c7504463c
+[+1.3s] faucet ok=true amountNec=5
+[+7.9s] balance 5 NEC
+[+10.0s] createschema   -> applied durable=true block 75279
+[+4.5s] callprocedure   -> applied durable=true block 75280
+[+4.9s] read-your-write -> [ { body: 'hello from a stranger', id: 1 } ]
+```
+
+Account to a durable row in the chain's database in about fifteen seconds, with no node of your own,
+no wallet install, and no key ever leaving your machine.
+
+---
+
 ## Two things to know about `provider.rpc`
 
 Both are real defects in the published **3.0.1**, both have simple workarounds, and both are worth
@@ -374,6 +460,8 @@ what `rawRpc` is for throughout this guide, and what the faucet and the testnet 
 - A relational JOIN with exact decimal arithmetic, read from chain state without a key.
 - A **client-signed write** to that database through a public endpoint that holds no key of yours —
   confirmed landed by its commit status, not merely accepted.
+- A **row** written by a procedure the contract declares, read back under its own version token, about
+  fifteen seconds after the account first existed.
 
 ## Where to go next
 
