@@ -104,13 +104,84 @@ derives `db_name` itself from `contract_address` in the definition), and `getSch
 ## 2. `Ddb` class
 
 ```typescript
-const provider = new Provider('http://127.0.0.1:18545');
+const provider = new Provider('https://chain-api-test.ncog.com/rpc');
 const ddb = new Ddb(provider);
 ```
 
 ### Constructor
 
-`new Ddb(provider: Provider)` — wraps a `Provider` and exposes the `ddb_*` namespace.
+`new Ddb(provider: Provider, options?: DdbOptions)` — wraps a `Provider` and exposes the `ddb_*`
+namespace. `options` is optional and every field has a default; the one worth knowing about is
+`monotonicReads`.
+
+| Option | Default | What it does |
+| --- | --- | --- |
+| `monotonicReads` | `true` | Carry the highest version this client has been shown forward as a floor under which no later read may be served. See [Monotonic reads](#monotonic-reads-db-09) below. |
+
+### Monotonic reads (DB-09)
+
+**This is on by default and it changes which failure you can get, so it is documented before the
+methods rather than after them.**
+
+A read carries `minVersion`, the lower bound, and the node honours it exactly: every row it returns
+reflects at least that block. That bounds read-your-**writes**. It says nothing about
+read-**monotonicity** — so two successive reads carrying the same token, landing on two different
+ingress nodes, can straddle a write and go backwards, the second answer older than the first, with
+every read inside the node's contract. Measured on the live chain on 2026-12-21.
+
+The defence is a second number. A versioned read reports `servedVersion`, the upper bound on the rows
+it returned, and an applied commit reports a `readToken`. The client banks the highest of them as a
+**session read floor** and sends it as `minVersion` on every later read.
+
+```typescript
+const v = await ddb.selectVersioned(db, 'orders');
+v.dataVersion    // LOWER bound: the node's applied frontier. The OCC read version is built from this.
+v.servedVersion  // UPPER bound: no row above it. This is what gets carried forward.
+
+ddb.readFloor            // '48' — the floor, decimal, or undefined before anything published one
+ddb.setReadFloor('48')   // raise it by hand; MONOTONIC (a lower value is ignored, not applied)
+ddb.resetReadFloor()     // forget it — a genuinely new session
+```
+
+`setReadFloor` **throws** on a value that is not a block number, because its job is carrying a floor
+across a serialization boundary (a worker message, `localStorage`, a page reload) and silently
+ignoring a malformed one would leave you reading with no floor while believing the session was
+pinned. It accepts `undefined` as a no-op, so `b.setReadFloor(a.readFloor)` — the hand-off it exists
+for — compiles when the source client has no floor yet.
+
+**What it costs.** A read that cannot reach the floor is **refused** with
+`DDB_READ_DEADLINE_CODE` (`-32061`) instead of answered with older data. That is a change in *which*
+failure is possible, not in *whether* one is. The node waits up to its own default (5 s, or your
+`waitMs`) first. The SDK does not retry for you:
+
+```typescript
+try {
+  await ddb.select(db, 'orders');
+} catch (e: any) {
+  if (e.code === DDB_READ_DEADLINE_CODE) { /* retry, raise waitMs, or pass an explicit minVersion */ }
+}
+```
+
+**The escapes, in increasing order of bluntness:**
+
+| | |
+| --- | --- |
+| one call | pass an explicit `minVersion` — including `0`, which always wins over the floor |
+| one call | pass a larger `waitMs` |
+| the session | `ddb.resetReadFloor()` |
+| the client | `new Ddb(provider, { monotonicReads: false })` — reverts to pre-3.2.0 behaviour exactly |
+
+`monotonicReads: false` stops the floor being **applied**, not **tracked**: `readFloor` still reports
+it, so a caller who opts out of automatic injection can still hand it somewhere.
+
+**A client with no floor yet sends byte-identically what it sent before**, so nothing changes until
+the first versioned read or applied commit.
+
+**What this deliberately does NOT do:** it never raises `readVersion`, the OCC token a write carries;
+that stays on `dataVersion`. `txnReadVerdict` refuses a transaction only when a key it read was
+written at a block *above* the read version, so a **higher** read version detects **fewer** conflicts
+and admits transactions consensus must refuse. A spurious refusal is retryable; a spurious admission
+is a silent OCC hole. The direction matters, so it is stated here rather than left to be rediscovered.
 
 ### `static deriveDbName(contractAddress)`
 
