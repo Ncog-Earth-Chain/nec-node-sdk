@@ -265,10 +265,16 @@ export interface DdbOptions {
    * a read that cannot reach the floor is REFUSED (-32061) instead of answered with older data, which
    * is a change in which failure you get and not in whether one is possible.
    *
-   * The cost is WAITING and never staleness, and it lands on the next read rather than this one
-   * (ethapi/ddb_read_consistency.go states the bound: servedVersion is a non-contiguous maximum, so on
-   * a mixed workload it can make a read wait for blocks it did not need; on a quiet database the
-   * overshoot is zero).
+   * The cost is WAITING, never staleness -- and when the wait runs out, a REFUSAL, which is the honest
+   * end of that sentence. The node waits up to its own `DefaultReadWait` (5 s, or whatever `waitMs`
+   * you pass) and then answers -32061 rather than serving older rows. The SDK does not retry that for
+   * you: catch `DDB_READ_DEADLINE_CODE` and either retry, pass a larger `waitMs`, or read with an
+   * explicit `minVersion` for the one call that does not need the floor.
+   *
+   * The overshoot is real but bounded: `servedVersion` is a non-contiguous maximum over the applied
+   * commits of EVERY database on the answering node, while the gate waits on that node's contiguous
+   * frontier (ethapi/ddb_read_consistency.go). So on a mixed workload a busy database's commits can
+   * make a read of a quiet one wait for blocks it did not need; on a quiet node the overshoot is zero.
    */
   monotonicReads?: boolean;
 }
@@ -1650,9 +1656,20 @@ export class Ddb {
   // `new Ddb(provider, { monotonicReads: false })`.
   //
   // WHAT IT DOES NOT DO: it does not touch `readVersion`, the OCC token a write carries. That stays
-  // on `dataVersion`. Raising it to `servedVersion` would make the node refuse transactions consensus
-  // must accept, which is the opposite defect -- the trap in the obvious implementation, stated here
-  // so it is not discovered again.
+  // on `dataVersion` -- and the reason runs the OTHER way from what an earlier revision of this
+  // comment said, which matters, because the two directions do not carry the same risk.
+  //
+  // gossip/ddb/txn.go's txnReadVerdict refuses a transaction only when some key it read was written
+  // at a block `b > rv`. So a HIGHER read version matches FEWER keys and detects FEWER conflicts: it
+  // ADMITS transactions consensus must refuse (write skew, C-02/C-04). The node states it in terms --
+  // ethapi/ddb_read_consistency.go: "reporting a version ABOVE what was read would admit a transaction
+  // that must be refused" -- and so does the doc comment on DdbVersionedRows above, and the test
+  // `the OCC read version is NOT raised to servedVersion`.
+  //
+  // The severity is asymmetric and that is why the wording is worth getting right. A spurious REFUSAL
+  // is benign and retryable (the node's own IsRetryableTxnSkip auto-retries read-conflict skips). A
+  // spurious ADMISSION is a silent OCC hole at consensus level. Raising readVersion buys the second
+  // one, so: it stays on dataVersion.
   private floor = BigInt(0);
 
   /**
@@ -1669,9 +1686,26 @@ export class Ddb {
    * see itself. MONOTONIC BY CONSTRUCTION: a lower value is ignored rather than applied, because a
    * floor that can be lowered is not a floor, and silently accepting one would reintroduce exactly
    * the backwards read this exists to prevent. Use `resetReadFloor` to start a new session.
+   *
+   * THROWS on a value that is not a block number, rather than ignoring it. The parse used on read
+   * RESULTS is deliberately tolerant -- a malformed field there must not turn a successful read into
+   * an error -- but this is an explicit setter whose documented job is carrying a floor across a
+   * serialization boundary (a worker message, localStorage, a page reload), which is precisely where a
+   * malformed value arrives. Swallowing it would leave the caller reading with NO floor while
+   * believing the session was pinned: the backwards read this exists to prevent, with nothing to
+   * notice. `undefined` is accepted as a no-op so `b.setReadFloor(a.readFloor)` -- the hand-off this
+   * API exists for -- typechecks when the source client has no floor yet.
    */
-  setReadFloor(v: string | number | bigint): void {
+  setReadFloor(v: string | number | bigint | undefined): void {
+    if (v === undefined) return;
+    const before = this.floor;
     this.raiseFloor(v);
+    if (this.floor === before && !this.isReadableVersion(v)) {
+      throw new Error(
+        `setReadFloor: ${JSON.stringify(v)} is not a block number (expected a decimal or 0x-hex ` +
+        `quantity, e.g. '21' or '0x15'). The floor is unchanged.`,
+      );
+    }
   }
 
   /** Forget the floor. A genuinely new session, not a way to make one slow read succeed. */
@@ -1684,16 +1718,29 @@ export class Ddb {
   // normalized differently) must not turn a successful read into a thrown error. A value that cannot
   // be read is no worse than the no-floor behaviour that preceded it.
   private raiseFloor(v: unknown): void {
-    if (v === undefined || v === null) return;
-    let n: bigint;
+    const n = this.parseVersion(v);
+    if (n !== undefined && n > this.floor) this.floor = n;
+  }
+
+  // The ONE parse both paths use, so the tolerant call site and the throwing setter cannot disagree
+  // about what a block number is.
+  private parseVersion(v: unknown): bigint | undefined {
+    if (v === undefined || v === null) return undefined;
+    // `true` would otherwise sail through BigInt() as 1 and silently become a floor.
+    if (typeof v !== 'string' && typeof v !== 'number' && typeof v !== 'bigint') return undefined;
     try {
       const t = typeof v === 'string' ? v.trim() : v;
-      if (typeof t === 'string' && !/^(0x[0-9a-f]+|[0-9]+)$/i.test(t)) return;
-      n = BigInt(t as string | number | bigint);
+      if (typeof t === 'string' && !/^(0x[0-9a-f]+|[0-9]+)$/i.test(t)) return undefined;
+      if (typeof t === 'number' && !Number.isInteger(t)) return undefined;
+      const n = BigInt(t as string | number | bigint);
+      return n < BigInt(0) ? undefined : n;
     } catch {
-      return;
+      return undefined;
     }
-    if (n > this.floor) this.floor = n;
+  }
+
+  private isReadableVersion(v: unknown): boolean {
+    return this.parseVersion(v) !== undefined;
   }
 
   // The read-consistency object to send: the caller's, with the session floor filled in when they did
@@ -2213,17 +2260,31 @@ export class Ddb {
    * ddb_select that also returns the TWO versions bounding its rows (DB-03, DB-09). Takes the same
    * `minVersion`/`waitMs` token as select.
    *
-   * This is the only read that publishes `servedVersion`, so it is the only one that can RAISE the
-   * session floor -- which it does, unless `monotonicReads: false`. Every other read can then be held
+   * This is the only read that publishes `servedVersion`, so it is the only READ that can raise the
+   * session floor (an applied commit raises it too, via getCommitStatus). Every other read can be held
    * at that floor but cannot move it.
+   *
+   * It raises the floor even under `monotonicReads: false`. That option governs whether the floor is
+   * APPLIED to later reads, not whether it is tracked: a caller who opts out of automatic injection
+   * can still read `readFloor` and hand it somewhere, which is the only reason the getter is public.
    */
   selectVersioned(schemaName: string, tableName: string, opts: DdbQueryOptions & { exactNumbers: true }): Promise<DdbExactVersionedRows>;
   selectVersioned(schemaName: string, tableName: string, opts?: DdbQueryOptions): Promise<DdbVersionedRows>;
   async selectVersioned(schemaName: string, tableName: string, opts: DdbQueryOptions = {}): Promise<DdbVersionedRows | DdbExactVersionedRows> {
     this.refusePrivateAnonymousRead();
-    const res = await this.call('ddb_selectVersioned', [schemaName, tableName, this.readOpts(opts)]);
-    // The upper bound on what was just revealed. Raised BEFORE the exactNumbers reshaping below, so a
-    // throw in the decoder cannot leave the floor behind what the caller has already been shown.
+    const raw = await this.call('ddb_selectVersioned', [schemaName, tableName, this.readOpts(opts)]);
+    // `servedVersion` is typed non-optional, so it has to BE there. A node old enough to predate
+    // DB-09 answers without it; falling back to `dataVersion` keeps the type honest and is the safe
+    // direction -- servedVersion is the UPPER bound and dataVersion the lower, so a floor built from
+    // the fallback is conservative (it rises less than it could) and can never pin a read to a block
+    // the client was not shown. Returning the node's answer raw promised a field the implementation
+    // deliberately tolerated the absence of, which made `BigInt(v.servedVersion)` a TypeError on a
+    // path tsc called total.
+    const res = raw?.servedVersion === undefined || raw?.servedVersion === null
+      ? { ...raw, servedVersion: raw?.dataVersion }
+      : raw;
+    // Raised BEFORE the exactNumbers reshaping below, so a throw in the decoder cannot leave the floor
+    // behind what the caller has already been shown.
     this.raiseFloor(res?.servedVersion);
     if (!opts?.exactNumbers) return res;
     const { rows, columns } = ddbExactRows('ddb_selectVersioned', res && res.columns ? res : [res]);
@@ -2383,8 +2444,26 @@ export class Ddb {
    *
    * `status: "unknown"` is NOT success: it means this node has no verdict yet.
    */
-  getCommitStatus(txHash: string): Promise<DdbCommitStatus> {
-    return this.call('ddb_getCommitStatus', [txHash]);
+  async getCommitStatus(txHash: string): Promise<DdbCommitStatus> {
+    const status: DdbCommitStatus = await this.call('ddb_getCommitStatus', [txHash]);
+    // DB-09: a commit this client has been TOLD applied is part of what it has been shown, so its read
+    // token raises the session floor exactly as a read's `servedVersion` does.
+    //
+    // RAISED HERE, not only in waitForCommitted, and that is the whole point. getCommitStatus is the
+    // single funnel every commit API runs through -- waitForCommit polls it, waitForCommitted calls
+    // waitForCommit -- so this one site covers all three. Raising it only in waitForCommitted left the
+    // hole open for exactly the callers who hit it: this SDK's own docs point readers at
+    // `getCommitStatus` / `waitForCommit` (see DdbCommitStatus.readToken), and the shipped consumers
+    // poll `ddb_getCommitStatus` directly rather than calling waitForCommitted at all.
+    //
+    // ONLY AN APPLIED STATUS RAISES IT. A skipped commit never happened, and an `unknown` one means
+    // this node has no verdict yet; pinning the session to a block the client was never shown is the
+    // inverse of the defect this exists to prevent. `readToken ?? blockNumber` mirrors
+    // waitForCommitted's own fallback, so the two cannot drift.
+    if (String(status?.status ?? '').toLowerCase() === 'applied') {
+      this.raiseFloor(status?.readToken ?? status?.blockNumber);
+    }
+    return status;
   }
 
   /**
