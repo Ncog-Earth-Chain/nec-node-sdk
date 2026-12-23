@@ -119,7 +119,8 @@
   "files": [
     "dist/",
     "QUICKSTART.md",
-    "docs/"
+    "docs/",
+    "!docs/testing"
   ],
   "publishConfig": {
     "access": "public"

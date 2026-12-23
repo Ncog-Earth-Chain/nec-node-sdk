@@ -2,7 +2,7 @@
 
 The main entry point for the SDK is:
 
-[src/index.ts](../src/index.ts)
+[src/index.ts](https://github.com/Ncog-Earth-Chain/nec-node-sdk/blob/main/src/index.ts)
 
 ```ts
 import { Provider, Wallet, Ddb /* ... */ } from '@ncog/necjs';

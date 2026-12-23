@@ -355,8 +355,9 @@ console.log(await ddb.callReadProcedure(db, 'revenue_by_region', ['0'])); // db 
 
 `revenue_by_region` takes **one** argument, `p_min_amount` — call it with no arguments and the node
 refuses with `takes 1 argument(s), got 0`. `ddb_getSchema` is how you find that out for any contract:
-every procedure reports its parameter names and types. With `'0'` it answers three rows, and the
-counts climb between calls because the contract is being written to continuously:
+every procedure reports its parameter names and types. With `'0'` it answers three rows. The numbers
+below are a snapshot and **yours will be larger** — the contract is written to continuously, so running
+the call twice a minute apart returns two different answers. That is the point of the demo:
 
 ```json
 [{"region_name":"AMER","order_count":2472,"revenue":"51187945.00"},

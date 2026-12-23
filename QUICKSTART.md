@@ -6,8 +6,9 @@ funds, send a transaction, run a **relational JOIN** against the chain's decentr
 
 Nothing here is illustrative. Sections 1-7 came from one clean run against the live testnet on
 **2026-11-26** with `@ncog/necjs@3.0.1` installed from npm. Section 8 was added after a second clean
-run on **2026-12-23** with `@ncog/necjs@3.1.0`, from a fresh account that had never existed before,
-and its block numbers are from that run.
+run on **2026-12-23** with `@ncog/necjs@3.1.0`, from a fresh account that had never existed before, and
+its block numbers are from that run. Its contract definition is printed exactly as it was submitted —
+the transcript was re-taken after the definition changed, rather than carried over.
 
 > **This is a disposable testnet.** Chain id **2570**. It can be reset without notice, and its NEC has no
 > value. Do not put anything you care about on it.
@@ -240,7 +241,16 @@ APAC  203  2747650.75
 EMEA  203  2698600.75
 ```
 
-That is a `JOIN` across `customers`, `orders` and `regions` with a `SUM` and a `GROUP BY`, run on chain.
+That is a `JOIN` between `orders` and `customers` with a `SUM` and a `GROUP BY`, run on chain. The
+contract has exactly two tables — `region` is a **column** of `customers`, not a table — and the whole
+procedure body is one statement the validators execute:
+
+```sql
+SELECT c.region, count(*)::bigint, sum(o.amount)
+  FROM orders o JOIN customers c ON c.id = o.customer_id
+ WHERE o.amount >= $p_min_amount
+ GROUP BY c.region ORDER BY 1
+```
 The revenue figures are **exact decimals**, not floats — the database keeps `NUMERIC` precision, so money
 adds up to the cent.
 
@@ -345,24 +355,51 @@ generated address, funded by the faucet, deployed a contract and had it come bac
 
 ## 8. Put a row in it — and the identifier changes under you
 
-The contract above has an empty table and **no way to fill it**, which is the trap this section exists
-to remove. There is no `insert` operation. The signable mutations are exactly
+The contract you just deployed has an empty table and **no way to fill it**, which is the trap this
+section exists to remove. There is no `insert` operation. The signable mutations are exactly
 `createschema`, `updateschema`, `deleteschema`, `callprocedure`, `grantrole`, `revokerole` — so **rows
-are written only by calling a procedure the contract declares**. A contract deployed with
-`procedures: []` is a table nobody can ever write to, including its owner.
+are written only by calling a procedure the contract declares**, and declaring one is a deploy-time
+decision. Section 7 told you to write `procedures: []`, so `mydb` cannot be written to as it stands.
 
-So declare the procedure at deploy time. `$p_id` and `$p_body` bind the parameters:
+It is not lost. Schema change is additive and `updateschema` explicitly supports adding a procedure
+(`add-procedure` is one of its migration kinds), so `updateSchemaSigned` can fix `mydb` in place
+without redeploying — the contract address and its registry entry stay as they are.
+
+What follows deploys a **second, separate contract** instead, so that every line below is a transcript
+of one real run rather than two paths spliced together. It is called `strangernotes` and it has one
+table, `notes`, and one procedure. `mydb` and `kv` from section 7 play no part in it.
 
 ```js
-procedures: [{
-  name: 'add_note',
-  params: [{ name: 'p_id', type: 'int' }, { name: 'p_body', type: 'text' }],
-  body: 'INSERT INTO notes (id, body) VALUES ($p_id, $p_body)',
-  access: [],
-}],
+const definition = {
+  contract_name: 'strangernotes',
+  contract_address: myAddress,
+  author: myAddress,
+  version: '1.0.0',
+  schema: { tables: [{ name: 'notes', columns: [
+    { name: 'id',   type: 'int',  constraints: ['primary key', 'not null'] },
+    { name: 'body', type: 'text', constraints: ['not null'] },
+  ] }] },
+  // $p_id and $p_body bind the parameters. No `access` key: see the note below.
+  procedures: [{
+    name: 'add_note',
+    params: [{ name: 'p_id', type: 'int' }, { name: 'p_body', type: 'text' }],
+    body: 'INSERT INTO notes (id, body) VALUES ($p_id, $p_body)',
+  }],
+  roles: [],
+};
 ```
 
-Then call it. **The third argument is no longer the contract name.**
+> **Do not put `access` in a procedure you are submitting.** `ddb_getSchema` *returns* an `access` array
+> on every procedure, so it looks like part of the shape — but it is built on READ from the
+> `procedure_access` join table and there is no `access` field on input. The node parses a definition
+> with a plain `json.Unmarshal`, so the key is discarded with no error, and an empty `access: []` you
+> meant as "restrict this" declares nothing at all. On input, access control is `role_required` on the
+> procedure, or `procedure_access: [{ procedure, allowed_roles }]` on the contract.
+
+Deploy it exactly as in section 7 — `submitOperationSigned(myPrivateKey, 'createschema',
+'strangernotes', definition)` — then check its commit status the same way.
+
+Now call the procedure. **The third argument is no longer the contract name.**
 
 ```js
 const db = Ddb.deriveDbName(myAddress);        // c_<40 hex>
@@ -372,7 +409,8 @@ const call = await ddb.submitOperationSigned(
   { procedure: 'add_note', args: ['1', 'hello from a stranger'] });
 ```
 
-Pass the contract name here — the same string `createschema` accepted one call earlier — and you get:
+Pass the contract name here — `'strangernotes'`, the same string `createschema` accepted one call
+earlier — and you get:
 
 ```
 operation refused before preview: contract not found for schema strangernotes
@@ -388,8 +426,9 @@ is wrong, not the contract. There are **three** forms and each call wants a part
 | `select`, `query`, `callReadProcedure` | the **db name** | `c_5b78…463c` |
 | `getSchema` | the contract **address** | `0x5b78…463c` |
 
-`docs/DDB_FUNCTION_REFERENCE.md` lists the same rule per method. `Ddb.deriveDbName(address)` produces
-the db name, and it is `c_` + the address lowercased with `0x` removed — nothing more.
+`docs/DDB_FUNCTION_REFERENCE.md` lists the same rule per method, including the three above that this
+run did not exercise. `Ddb.deriveDbName(address)` produces the db name, and it is `c_` + the address
+lowercased with `0x` removed — nothing more.
 
 Check it landed exactly as before, then read your own write back with the version token so you cannot
 be served a view from before it:
@@ -413,16 +452,19 @@ console.log(await ddb.select(db, 'notes', { limit: 5, minVersion: st2.readToken 
 A brand-new account, this published package, nothing pre-arranged:
 
 ```
-[+0.0s] new account 0x5b783936524fea4232776c756f67746c7504463c
-[+1.3s] faucet ok=true amountNec=5
-[+7.9s] balance 5 NEC
-[+10.0s] createschema   -> applied durable=true block 75279
-[+4.5s] callprocedure   -> applied durable=true block 75280
-[+4.9s] read-your-write -> [ { body: 'hello from a stranger', id: 1 } ]
+[+0.1s]  new account 0x57b7676394df7f14bb4f13d0fb2a6369cee3f229
+[+1.7s]  faucet ok=true amountNec=5
+[+8.2s]  balance 5 NEC
+[+13.0s] createschema    -> applied durable=true block 75338
+[+14.2s] contract-name identifier -> refused: contract not found for schema strangernotes
+[+18.2s] callprocedure   -> applied durable=true block 75339
+[+18.7s] read-your-write -> [ { body: 'hello from a stranger', id: 1 } ]
 ```
 
-Account to a durable row in the chain's database in about fifteen seconds, with no node of your own,
-no wallet install, and no key ever leaving your machine.
+Including the wrong-identifier refusal, so the error quoted above is this run's, not a remembered one.
+
+Account to a durable row in the chain's database in under twenty seconds, with no node of your own, no
+wallet install, and no key ever leaving your machine.
 
 ---
 
@@ -460,8 +502,8 @@ what `rawRpc` is for throughout this guide, and what the faucet and the testnet 
 - A relational JOIN with exact decimal arithmetic, read from chain state without a key.
 - A **client-signed write** to that database through a public endpoint that holds no key of yours —
   confirmed landed by its commit status, not merely accepted.
-- A **row** written by a procedure the contract declares, read back under its own version token, about
-  fifteen seconds after the account first existed.
+- A **row** written by a procedure the contract declares, read back under its own version token, under
+  twenty seconds after the account first existed.
 
 ## Where to go next
 
