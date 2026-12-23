@@ -6,17 +6,45 @@
 
 ## RPC endpoints — read this first
 
-Every example below connects to **`http://127.0.0.1:18545`**, a node running on your own machine.
-That is deliberate: it works the moment you have a node, with nothing to sign up for.
+Every example below connects to the **public NCOG testnet**. No signup, no local node, no key:
 
-**There is no public NCOG RPC endpoint in these docs on purpose.** Earlier versions pointed at
-`https://rpc.ncog.earth`, which does not resolve — it is NXDOMAIN, so every copied example failed
-at DNS. A hostname that does not exist is worse than no hostname, because the reader blames their
-own setup.
+```
+https://chain-api-test.ncog.com/rpc       JSON-RPC    chainId 2570 (0xa0a)
+wss://chain-api-test.ncog.com/ws          WebSocket
+https://chain-api-test.ncog.com/graphql   GraphQL
+https://chain-api-test.ncog.com/faucet    Faucet (test NEC)
+https://chain-api-test.ncog.com/healthz   Health
+https://explorer-test.ncog.com            Explorer
+```
 
-To get a node to talk to, see `ncogearthchain/docs/operations/DEMO_RUNBOOK.md` in the chain
-repository: `scripts/run-local-testbed.sh up` brings up a two-validator network with RPC on
-`127.0.0.1:18645` and `:18646`, and a single node serves `18545` by default.
+`GET https://chain-api-test.ncog.com/` returns that same list as JSON, and it is the copy to trust: a
+hostname written into a README can go stale, the index the host itself serves cannot.
+
+Paste this before you debug anything else — if it does not answer, nothing below will either:
+
+```bash
+curl -s -X POST https://chain-api-test.ncog.com/rpc \
+  -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}'
+# {"jsonrpc":"2.0","id":1,"result":"0xa0a"}
+```
+
+It is a **disposable testnet**. Balances and state may be reset without notice, so keep nothing there
+you would miss, and never send it a key that holds anything real.
+
+**If you have `https://rpc.ncog.earth` in a project, that is why every call failed at DNS.** That
+hostname does not resolve and never will — it is NXDOMAIN, not down. Replace it with the `/rpc` URL
+above. Earlier versions of these docs named it, and an earlier version of this README responded to
+that by giving no public endpoint at all, which left every reader needing to build a node before they
+could run one line. That is fixed: the endpoint above is live and these examples are run against it.
+
+### Running against your own node instead
+
+A local node is still the right answer for development, and nothing here requires the public testnet.
+See `ncogearthchain/docs/operations/DEMO_RUNBOOK.md` in the chain repository:
+`scripts/run-local-testbed.sh up` brings up a two-validator network with RPC on `127.0.0.1:18645` and
+`:18646`, and a single node serves `18545` by default. Swap the URL in any example for
+`http://127.0.0.1:18545`.
 
 **The port is 18545, not 8545.** `DefaultHTTPPort` is 18545 in the node launcher; 8545 is geth's
 port and no NCOG node listens on it.
@@ -141,7 +169,7 @@ async function basicWalletExample() {
   console.log('Wallet address:', wallet.address);
   
   // Connect to blockchain
-  const provider = new Provider('http://127.0.0.1:18545');
+  const provider = new Provider('https://chain-api-test.ncog.com/rpc');
   
   // Get balance
   const balance = await provider.getBalance(wallet.address);
@@ -155,7 +183,7 @@ async function basicWalletExample() {
 import { Provider, Contract } from '@ncog/necjs';
 
 async function contractExample() {
-  const provider = new Provider('http://127.0.0.1:18545');
+  const provider = new Provider('https://chain-api-test.ncog.com/rpc');
   
   // Contract ABI and address
   const contractABI = [...];
@@ -176,7 +204,7 @@ async function contractExample() {
 import { Provider, ContractFactory, Wallet } from '@ncog/necjs';
 
 async function deployContract() {
-  const provider = new Provider('http://127.0.0.1:18545');
+  const provider = new Provider('https://chain-api-test.ncog.com/rpc');
   const wallet = await Wallet.create('0x...');
   const signer = wallet.connect(provider); // ML-DSA-87 signer bound to the provider
   
@@ -200,7 +228,7 @@ import { Provider, ExtensionSigner } from '@ncog/necjs';
 
 async function extensionExample() {
   if (window.ncogWallet) {
-    const provider = new Provider('http://127.0.0.1:18545');
+    const provider = new Provider('https://chain-api-test.ncog.com/rpc');
     const signer = new ExtensionSigner(window.ncogWallet, provider);
     
     const address = await signer.getAddress();
@@ -224,7 +252,7 @@ import { Subscription } from '@ncog/necjs';
 
 async function subscriptionExample() {
   // Subscription takes a WebSocket URL and must be connected before subscribing.
-  const subscription = new Subscription('ws://127.0.0.1:18546');
+  const subscription = new Subscription('wss://chain-api-test.ncog.com/ws');
   await subscription.connect();
   
   // subscribe(subType, params[], handler) -> resolves to a subscription id.
@@ -283,7 +311,7 @@ function WalletComponent() {
     async function initWallet() {
       await loadWasm();
       const wallet = await Wallet.create('0x...');
-      const provider = new Provider('http://127.0.0.1:18545');
+      const provider = new Provider('https://chain-api-test.ncog.com/rpc');
       
       setAddress(wallet.address);
       const bal = await provider.getBalance(wallet.address);
@@ -304,11 +332,63 @@ function WalletComponent() {
 
 ### 8. Decentralized Database (DDB)
 
+#### Read a live contract in four lines, no key needed
+
+There is a demo data contract on the public testnet you can query right now. It is a two-table supply
+schema (`customers`, `orders`) with a read procedure that does a JOIN + GROUP BY **inside the chain's
+own database** — the aggregate is computed by the node, not by your client.
+
+```javascript
+import { Provider, Ddb } from '@ncog/necjs';
+
+const ddb = new Ddb(new Provider('https://chain-api-test.ncog.com/rpc'));
+const DEMO = '0xdec0de0000000000000000000000000000002570';
+
+// The identifier split is the one thing to get right, and the SDK derives it for you:
+//   ddb_getSchema takes the CONTRACT ADDRESS;
+//   every read takes the DB NAME -- "c_" + the address, lowercase, without 0x.
+console.log(await ddb.getSchema(DEMO));                                   // address
+const db = Ddb.deriveDbName(DEMO);                                        // -> c_dec0de...2570
+console.log(await ddb.select(db, 'customers', { limit: 5 }));             // db name
+console.log(await ddb.callReadProcedure(db, 'revenue_by_region', ['0'])); // db name
+```
+
+`revenue_by_region` takes **one** argument, `p_min_amount` — call it with no arguments and the node
+refuses with `takes 1 argument(s), got 0`. `ddb_getSchema` is how you find that out for any contract:
+every procedure reports its parameter names and types. With `'0'` it answers three rows. The numbers
+below are a snapshot and **yours will be larger** — the contract is written to continuously, so running
+the call twice a minute apart returns two different answers. That is the point of the demo:
+
+```json
+[{"region_name":"AMER","order_count":2472,"revenue":"51187945.00"},
+ {"region_name":"APAC","order_count":4944,"revenue":"102367593.75"},
+ {"region_name":"EMEA","order_count":4943,"revenue":"102318640.75"}]
+```
+
+Same thing with no SDK at all:
+
+```bash
+curl -s -X POST https://chain-api-test.ncog.com/rpc -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"ddb_callReadProcedure",
+       "params":["c_dec0de0000000000000000000000000000002570","revenue_by_region",["0"]]}'
+```
+
+**A filter goes in `filters`, and the spelling matters.** Write it `where`, as most SQL-shaped APIs
+do, and a node running `v1.0.2-rc.5` or earlier **drops it without a word**: you get HTTP 200 and
+unfiltered rows. Asking the demo contract for EMEA that way returns Pacific Freight, which is APAC.
+Later nodes refuse an unrecognised option by name instead. Either way the correct form is
+
+```javascript
+await ddb.select(db, 'customers', { filters: [{ column: 'region', op: '=', value: 'EMEA' }] });
+```
+
+#### Writing
+
 ```javascript
 import { Provider, Ddb } from '@ncog/necjs';
 
 async function ddbExample(privateKeyHex, contractDefinition, contractAddress) {
-  const provider = new Provider('http://127.0.0.1:18545');
+  const provider = new Provider('https://chain-api-test.ncog.com/rpc');
   const ddb = new Ddb(provider);
   
   // Writes are signed CLIENT-SIDE with your ML-DSA-87 key and flow through the
@@ -323,7 +403,10 @@ async function ddbExample(privateKeyHex, contractDefinition, contractAddress) {
 }
 ```
 
-See the [DDB Function Reference](docs/DDB_FUNCTION_REFERENCE.md) for the full `Ddb` API (signed writes, role management, procedure calls, reads, and status/introspection).
+See the [DDB Function Reference](docs/DDB_FUNCTION_REFERENCE.md) for the full `Ddb` API (signed
+writes, role management, procedure calls, reads, and status/introspection), and
+[QUICKSTART.md](QUICKSTART.md) for the write path end to end: faucet, submit, and the poll loop that
+tells `applied` apart from `skipped`.
 
 ---
 
@@ -415,7 +498,7 @@ See the [DDB Function Reference](docs/DDB_FUNCTION_REFERENCE.md) for the full `D
 
 ### Resources
 
-- **NCOG Earth Chain Website**: [https://ncog.earth](https://ncog.earth)
+- **NCOG Earth Chain Website**: [https://ncog.com](https://ncog.com)
 - **GitHub Repository**: [https://github.com/Ncog-Earth-Chain/nec-node-sdk](https://github.com/Ncog-Earth-Chain/nec-node-sdk)
 - **npm Package**: [https://www.npmjs.com/package/@ncog/necjs](https://www.npmjs.com/package/@ncog/necjs)
 

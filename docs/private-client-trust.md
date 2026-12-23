@@ -24,7 +24,7 @@ recipients and required hosts. Its store must actually implement the existing
 atomic persistence contract; wrapping browser storage or a callback in a promise
 does not qualify it. The common client reuses the exact retry codec and existing
 transaction helpers, with no second serializer or transaction state machine.
-See the dependency-only [common example](../examples/ddb-private-common.ts).
+See the dependency-only [common example](https://github.com/Ncog-Earth-Chain/nec-node-sdk/blob/main/examples/ddb-private-common.ts).
 
 `createDdbTrustedNodePrivatePolicy`, `connectDdbNodePrivateEvidence` and
 `createDdbPrivateReferenceClient` keep their existing APIs. The Node wrappers own
@@ -95,7 +95,7 @@ it never licenses a new preparation or automatic resubmission.
 
 `createDdbPrivateReferenceClient` implements the sequence below, rather than
 returning placeholder trust callbacks. The executable TypeScript entry functions
-are in [`examples/ddb-private-reference.ts`](../examples/ddb-private-reference.ts).
+are in [`examples/ddb-private-reference.ts`](https://github.com/Ncog-Earth-Chain/nec-node-sdk/blob/main/examples/ddb-private-reference.ts).
 Its `createPrivateClient` composes the real encrypted Node store with the real
 source adapter. The application supplies its existing signer, discovery resolver,
 separate storage-key provider and a provider of a fresh transient digest-key
@@ -181,6 +181,6 @@ connector retains its six methods. Existing generic private-path guards and
 unconfigured public behavior remain unchanged. The focused run passed 128 tests,
 25 real TLS assertions with the required no-skips report gate, source/reference
 typechecks, five bundles and declarations. See the
-[tagged test ledger](testing/private-client-trust-sdk-test-cases.md) for the
+[tagged test ledger](https://github.com/Ncog-Earth-Chain/nec-node-sdk/blob/main/docs/testing/private-client-trust-sdk-test-cases.md) for the
 unrun crash/platform/live work. No feature flag, consensus word, signing domain,
 default host policy, Ready activation, live deployment or publication changed.

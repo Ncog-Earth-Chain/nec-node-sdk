@@ -10,7 +10,7 @@ The checked-in runtime proof fixture contains actual Merkle Patricia trie proofs
 
 Current assignment proof mode remains unsupported. Trusted private reads still require the explicit trusted source and authenticated transport; both private feature flags retain their existing behavior. This change adds no custody read, migration, header verification, new trust callback, signing domain or readiness claim.
 
-Qualification cases and remaining boundaries are in [the test ledger](testing/private-sdk-v2-runtime-test-cases.md).
+Qualification cases and remaining boundaries are in [the test ledger](https://github.com/Ncog-Earth-Chain/nec-node-sdk/blob/main/docs/testing/private-sdk-v2-runtime-test-cases.md).
 
 The A4 extension preserves the old constants and proof vectors. Registry proof verification accepts the legacy runtime and `PROVIDER_REGISTRY_A4_RUNTIME_CODE_HASH` by default through `isSupportedProviderRegistryRuntime`. An explicit `registryCodeHash` keeps its existing exclusive, case-insensitive caller-selected comparison: it can admit an arbitrary runtime for that proof call, or refuse a reviewed runtime that differs from the override. It does not add the override to any runtime class. The classification helpers use exact canonical strings and do not normalize identities or replace an observed legacy hash with a new hash.
 
@@ -30,4 +30,4 @@ For `quotePlacement`, V1 `placeArgs` contain executable `place` calldata, subjec
 
 The new checked-in runtime hex files are exact copies of the accepted Azure compile01 artifacts: registry optimizer runs 10000 (15213 runtime bytes), V2-A4 runs 200 (20252 bytes), solc 0.8.20/Berlin/metadata hash none. The prerequisite is bounded contract-component root decision SHA256 `c8694c1a3340fbb7c314e225b90e56f379e4caa07f6d8fbc95153f6b0a834d9f`. Its acceptance is separate from SDK qualification. The new account proof cases construct synthetic one-account trie leaves around existing storage proofs; they are compatibility fixtures, not an execution or collateral claim.
 
-All new SDK qualification remains **DEFERRED** in [the A4 test ledger](testing/private-sdk-a4-runtime-test-cases.md). The tests-source-first patch records writing order only; no local tests, typecheck, build or mutants were executed.
+All new SDK qualification remains **DEFERRED** in [the A4 test ledger](https://github.com/Ncog-Earth-Chain/nec-node-sdk/blob/main/docs/testing/private-sdk-a4-runtime-test-cases.md). The tests-source-first patch records writing order only; no local tests, typecheck, build or mutants were executed.

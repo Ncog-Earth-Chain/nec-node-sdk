@@ -1,6 +1,6 @@
 {
   "name": "@ncog/necjs",
-  "version": "3.1.0",
+  "version": "3.1.1",
   "description": "NECJS SDK for NCOG Earth Chain RPC",
   "main": "dist/index.cjs.js",
   "module": "dist/index.esm.js",
@@ -117,7 +117,10 @@
     "ws": "^8.18.3"
   },
   "files": [
-    "dist/"
+    "dist/",
+    "QUICKSTART.md",
+    "docs/",
+    "!docs/testing"
   ],
   "publishConfig": {
     "access": "public"
