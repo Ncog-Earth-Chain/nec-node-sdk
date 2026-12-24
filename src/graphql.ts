@@ -17,6 +17,47 @@ export interface GraphqlParams {
  * Universal GraphQL query function using Axios for account queries.
  * Handles normalization of balances, values, tx counts, and staker info.
  */
+/**
+ * Turns a GraphQL response into the `account` object, or throws.
+ *
+ * WHY THIS EXISTS. Both queries used to end `if (!account) return result;` -- handing the caller the
+ * raw envelope, `{ data: { account: null }, errors: [...] }`, in the slot where they expect account
+ * data. GraphQL reports errors with **HTTP 200**, so axios does not reject and the catch below never
+ * runs. The envelope carries no `txList` and no `tokenSummaries`, so every consumer's
+ * `account?.txList?.edges || []` and `tokens?.tokenSummaries ?? []` read a server-side failure as an
+ * account with nothing in it.
+ *
+ * THIS IS NOT A NEW DIAGNOSIS. The comment above getAllTransactions' query already records the
+ * incident, in these words: asking for one field the deployed schema had dropped "failed the ENTIRE
+ * query. That took transaction history down with it in both wallets: getAllTransactions returned an
+ * errors object, every caller saw no account, and the UI reported an account with no transactions
+ * rather than a broken request." The cause was fixed; the shape that made it silent was left in.
+ *
+ * `account(address: Address!): Account!` is NON-NULLABLE in the deployed schema, so a null account is
+ * only ever a resolver error, never "no such account" -- an address that has never been seen comes
+ * back as a real Account with zeroed fields. There is therefore no legitimate caller of the old
+ * behaviour to preserve.
+ */
+function accountOrThrow(result: any, what: string): any {
+  const errors = result?.errors;
+  if (Array.isArray(errors) && errors.length > 0) {
+    const messages = errors.map((e: any) => e?.message).filter(Boolean).join('; ');
+    throw new Error(
+      `${what} failed: the GraphQL endpoint answered HTTP 200 with ${errors.length} error` +
+      `${errors.length === 1 ? '' : 's'}: ${messages || JSON.stringify(errors)}`,
+    );
+  }
+  const account = result?.data?.account;
+  if (!account) {
+    throw new Error(
+      `${what} failed: the GraphQL endpoint answered without an account object. ` +
+      `account(address:) is non-nullable in the schema, so this is a server-side failure, not an ` +
+      `account with no history. Body began: ${JSON.stringify(result).slice(0, 200)}`,
+    );
+  }
+  return account;
+}
+
 export async function getAllTransactions(params: GraphqlParams): Promise<any> {
   if (!params.url || typeof params.url !== 'string') {
     throw new Error('"url" is a required string parameter.');
@@ -131,9 +172,7 @@ export async function getAllTransactions(params: GraphqlParams): Promise<any> {
       headers: { 'Content-Type': 'application/json' }
     });
 
-    const result = response?.data;
-    const account = result?.data?.account;
-    if (!account) return result;
+    const account = accountOrThrow(response?.data, 'getAllTransactions');
 
     if (account.balance) account.balance = hexToEther(account.balance);
     if (account.totalValue) account.totalValue = hexToEther(account.totalValue);
@@ -226,9 +265,7 @@ export async function getAllTokens(params: TokenParams): Promise<any> {
     }, {
       headers: { 'Content-Type': 'application/json' }
     });
-    const result = response?.data;
-    const account = result?.data?.account;
-    if (!account) return result;
+    const account = accountOrThrow(response?.data, 'getAllTokens');
     if (account.tokenSummaries) {
       account.tokenSummaries.forEach((tokenSummary: any) => {
         if (tokenSummary.amount) tokenSummary.amount = hexToEther(tokenSummary.amount);

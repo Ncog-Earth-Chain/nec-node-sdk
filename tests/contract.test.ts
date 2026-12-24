@@ -263,25 +263,54 @@ describe('Contract.call edge cases', () => {
     contract.abiInterface.getFunction = jest.fn().mockReturnValue({ outputs: [{ name: 'result' }] });
     contract.abiInterface.decodeFunctionResult = jest.fn().mockReturnValue([42]);
   });
-  it('handles result 0 as 0x', async () => {
-    provider.call.mockResolvedValue(0);
+  // THESE FOUR USED TO ASSERT `toEqual([])`, AND THAT IS WHY THEY ARE REWRITTEN RATHER THAN DELETED.
+  //
+  // They were characterization tests: each was named "handles result as X" and recorded what the code
+  // did, not what it owes the caller. `[]` for a function whose ABI declares one output is not
+  // handling the case -- it is answering it. The caller gets an array where a uint256 or an address
+  // belongs, `result[0]` is undefined, and no failure was ever reported. A test that pins that makes
+  // it permanent, and the word "handles" in the name is what made it look settled.
+  //
+  // A test can pin a defect. The fix has to change the test and say why; this is the why.
+  const noDataCases: Array<[string, any]> = [
+    ['the number 0 (normalized from a short hex quantity)', 0],
+    ["'0x'", '0x'],
+    ["'0x0'", '0x0'],
+    ['an empty string', ''],
+  ];
+  for (const [label, value] of noDataCases) {
+    it(`refuses, rather than answering [], when the node returns ${label}`, async () => {
+      provider.call.mockResolvedValue(value);
+      await expect(contract.call('foo')).rejects.toThrow(/returned no data/);
+      // The message has to name the address and the method, or an integrator cannot tell WHICH call
+      // against which contract came back empty.
+      await expect(contract.call('foo')).rejects.toThrow(address);
+      await expect(contract.call('foo')).rejects.toThrow('foo');
+      // And it must not be mistaken for a real empty result.
+      await expect(contract.call('foo')).rejects.toThrow(/NOT an empty result/);
+    });
+  }
+
+  it('still decodes a GENUINE zero, which is the regression this must not cause', async () => {
+    // The node returns a full 32-byte word for a uint256. normalizeResponse passes anything with 40
+    // or more hex digits through unchanged, so a real zero arrives here as the padded word and never
+    // reaches the no-data guard above. If that stopped being true, every zero balance in every
+    // consumer would start throwing -- so it is pinned here, not left to the comment.
+    provider.call.mockResolvedValue('0x' + '0'.repeat(64));
+    contract.abiInterface.decodeFunctionResult = jest.fn().mockReturnValue([0]);
+    await expect(contract.call('foo')).resolves.not.toThrow;
     const result = await contract.call('foo');
-    expect(result).toEqual([]);
+    expect(result).not.toEqual([]);
+    expect(contract.abiInterface.decodeFunctionResult).toHaveBeenCalled();
   });
-  it('handles result as 0x and outputs present', async () => {
+
+  it('a function declaring NO outputs is still allowed to return nothing', async () => {
+    // The guard is conditioned on outputs.length > 0 on purpose: a void function answering '0x' is
+    // correct and must not be turned into an error.
+    contract.abiInterface.getFunction = jest.fn().mockReturnValue({ outputs: [] });
+    contract.abiInterface.decodeFunctionResult = jest.fn().mockReturnValue([]);
     provider.call.mockResolvedValue('0x');
-    const result = await contract.call('foo');
-    expect(result).toEqual([]);
-  });
-  it('handles result as 0x0 and outputs present', async () => {
-    provider.call.mockResolvedValue('0x0');
-    const result = await contract.call('foo');
-    expect(result).toEqual([]);
-  });
-  it('handles result as empty string and outputs present', async () => {
-    provider.call.mockResolvedValue('');
-    const result = await contract.call('foo');
-    expect(result).toEqual([]);
+    await expect(contract.call('foo')).resolves.toBeDefined();
   });
 });
 
