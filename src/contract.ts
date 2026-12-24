@@ -142,9 +142,28 @@ export class Contract {
     const fragment = this.abiInterface.getFunction(method) as FunctionFragment;
     const outputs = fragment.outputs || [];
 
-    // If result is '0x' and outputs are expected, handle gracefully
+    // An eth_call that came back with NO DATA, for a function the ABI says returns something.
+    //
+    // This used to `return []`, which is a value: indistinguishable from a function that genuinely
+    // returned an empty array, and for the far more common case of a function declared to return a
+    // uint256 or an address it hands the caller an array where a number belongs, so `result` is []
+    // and `result[0]` is undefined. Nothing was measured and the caller reads an answer.
+    //
+    // A real zero does NOT come through here. The node returns a full 32-byte word for a uint256,
+    // `0x` + 64 hex digits, which normalizeResponse passes through unchanged (its >=40-hex-digit
+    // branch) and which decodes correctly to 0 below. MEASURED against those regexes, not assumed.
+    // So reaching this point means one of: the address holds no code, the call reverted without a
+    // revert reason, or the node answered a shape nothing can decode. All three are failures to read.
+    //
+    // No numeric clause is needed: the patch above has already rewritten a numeric 0 to '0x' before
+    // this point, and the compiler rejects `decodeInput === 0` here because the value is typed string.
     if ((decodeInput === '0x' || decodeInput === '0x0' || decodeInput === '') && outputs.length > 0) {
-      return [];
+      throw new Error(
+        `eth_call to ${this.address} for ${method} returned no data (${JSON.stringify(decodeInput)}), ` +
+        `but its ABI declares ${outputs.length} output${outputs.length === 1 ? '' : 's'}. ` +
+        `Usually this means there is no contract at that address on this network, or the call ` +
+        `reverted without a reason. It is NOT an empty result.`,
+      );
     }
 
     const decoded = this.abiInterface.decodeFunctionResult(method, decodeInput);
@@ -434,13 +453,32 @@ export class EventStream {
     this.usePolling = true;
     console.log('📡 Starting polling fallback for event listening');
     
-    // Get current block number as starting point
+    // Get current block number as starting point.
+    //
+    // The old catch set `this.lastBlockNumber = 0` and carried on. Zero is not a fallback here, it is
+    // a WATERMARK: the next tick computes `fromBlock = lastBlockNumber + 1` and requests logs from
+    // block 1 to head, so the contract's ENTIRE event history is re-emitted as live 'data' events. A
+    // subscriber that credits a deposit, advances a nonce or fires a notification per event does all
+    // of it again, for every event since deployment -- caused by one failed height read at startup.
+    //
+    // There is no safe height to guess, so do not guess: report the failure to the subscriber and
+    // leave polling unstarted. 'error' is a channel this class already uses for exactly this (see the
+    // websocket-failure path above), so the caller has somewhere to hear it.
     try {
       const currentBlock = await this.contract.provider.getBlockNumber();
       this.lastBlockNumber = currentBlock;
     } catch (error) {
-      console.warn('⚠️ Could not get current block number, starting from 0');
-      this.lastBlockNumber = 0;
+      const detail = error instanceof Error ? error.message : String(error);
+      this.usePolling = false;
+      this.emit(
+        'error',
+        new Error(
+          `Could not read the current block height, so event polling was not started: ${detail}. ` +
+          `Starting from block 0 would have replayed this contract's entire event history as live ` +
+          `events. Retry once the node is reachable.`,
+        ),
+      );
+      return;
     }
 
     // Start polling with configured interval
