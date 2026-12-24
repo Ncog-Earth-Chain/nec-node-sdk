@@ -289,7 +289,30 @@ export function normalizeResponse(
   resp: Record<string, any> | any,
   opts?: NormalizeOptions
 ): Record<string, any> | any {
-  if (resp === null) return {};
+  // A JSON-RPC `result: null` is the node saying "this does not exist / not yet". It is NOT an
+  // empty object, and returning {} for it is how a thing that is absent became a thing that is
+  // present but empty.
+  //
+  // What that cost, measured against the live endpoint before this was changed:
+  //   POST https://chain-api-test.ncog.com/rpc eth_getTransactionReceipt(<unknown hash>)
+  //     -> {"jsonrpc":"2.0","id":1,"result":null}
+  // provider.ts carries a comment explaining that it deliberately passes a legitimate falsy
+  // `result` through -- "false from eth_syncing / net_listening, 0, "", null" -- and then handed
+  // that null to this function, which turned it into {} one call later. So every method declared
+  // `| null` (getBlockByNumber, getBlockByHash, getTransactionByHash, getTransactionReceipt) could
+  // never actually return null, and {} is truthy. The SDK's OWN example, examples/send-transaction.ts
+  // `waitForReceipt`, is `if (receipt) return receipt` -- it returned an empty receipt on the first
+  // poll instead of waiting for the transaction to be mined.
+  //
+  // It also made this function inconsistent with itself. Measured on the pre-fix code:
+  //     normalizeResponse(null)            -> {}            <- wrong
+  //     normalizeResponse({ a: null })     -> { a: null }   <- right, null already survived here
+  //     normalizeResponse([null, '0x1'])   -> [{}, '0x1']   <- wrong, because typeof null is
+  //                                                            'object', so the array branch sends
+  //                                                            it back through this function
+  // Returning null fixes the top-level case and the array case together, and leaves the object
+  // case -- which was already correct -- untouched.
+  if (resp === null) return null;
   if (typeof resp === 'boolean') return resp;
   if (typeof resp === 'string') {
     // Addresses, hashes and long data pass through unchanged.

@@ -41,7 +41,14 @@ describe('normalizeResponse and string results', () => {
   });
 
   it('handles the shapes around it that the old code already got right', () => {
-    expect(normalizeResponse(null)).toEqual({});
+    // `normalizeResponse(null)` USED TO BE ASSERTED HERE AS `{}`, under this test's own heading of
+    // "shapes the old code already got right". It was not right, and this is a worked example of how
+    // a characterization test pins a defect: the assertion was written to describe what the function
+    // did, so when the behaviour was wrong the test froze the wrong behaviour and reported green for
+    // it. The heading made that invisible -- it told every later reader the case had been judged.
+    //
+    // A `result: null` is the node saying the thing does not exist. See normalize-null-result.test.ts
+    // for the assertions that replaced it and for what the old value cost.
     expect(normalizeResponse(true)).toBe(true);
     expect(normalizeResponse(false)).toBe(false);
   });
