@@ -35,7 +35,7 @@ same to any bytes that were not exactly 20 or 32 long (40 or more hex digits whe
 | `providerClaim()` `claim`, `quotePlacement()` `calldata`, `getStateAcc()` `acc` | decimal text | `0x` hex |
 | Transaction `input`, `pubKey`, `signature`; `signTransaction()` `raw` | decimal text; a plain transfer's `input` was `'0'` | `0x` hex; `'0x'` |
 | Log `data`, `logsBloom`, block `extraData` | decimal text unless 32 bytes long | `0x` hex |
-| `contract.events` | dropped every event whose data is not exactly one word | delivers them |
+| `contract.events` (HTTP polling fallback) | dropped every event whose data is not exactly one word | delivers them |
 | `newFilter()` and the other filter ids | a rounded number the node did not recognise, so `watchLogs` failed | the id |
 | `getCode()`, `call()` with a result under 20 bytes | a number | `0x` hex |
 | Rows from `select`, `query`, `selectVersioned` and the signed, token and procedure reads | a `bytea` cell, or text such as `'0x10'`, became decimal text; `'0xnot hex'` threw | the cell as stored |

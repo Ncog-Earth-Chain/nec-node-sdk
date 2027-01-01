@@ -259,7 +259,7 @@ console.log('Node listening:', isListening);
 
 **Input Parameters:** None
 
-**Response:** Promise<string> - Number of peers as hex string
+**Response:** Promise<number> - Number of peers
 
 **Example:**
 ```typescript
@@ -317,7 +317,7 @@ console.log('Coinbase:', coinbase);
 
 **Input Parameters:** None
 
-**Response:** Promise<string> - Hashrate as hex string
+**Response:** Promise<number> - Hashrate
 
 **Example:**
 ```typescript
@@ -349,7 +349,7 @@ console.log('Chain ID:', chainId);
 
 **Input Parameters:** None
 
-**Response:** Promise<string> - Gas price as hex string
+**Response:** Promise<number> - Gas price in wei
 
 **Example:**
 ```typescript
