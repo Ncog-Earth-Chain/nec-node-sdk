@@ -86,8 +86,6 @@ function isMethodNotFound(e: any): boolean {
   return e?.code === -32601 || /method not found|does not exist\/is not available/i.test(String(e?.message ?? e));
 }
 
-const num = (v: any) => (typeof v === 'string' ? Number(BigInt(v)) : Number(v));
-
 export class DdbResolver {
   private readonly cache = new Map<string, ResolveResult>();
 
@@ -104,11 +102,19 @@ export class DdbResolver {
     return parseDdbCurrentReadRoute(contract, answer?.currentRoute);
   }
 
-  /** The chain's current epoch (the epoch of the latest block). */
+  /**
+   * The chain's current epoch, from eth_currentEpoch. It is the epoch the last seal opened, which is the one
+   * ddb_resolveDatabase answers for, so the two are equal except while a seal is being recorded. An NCOG block
+   * carries no epoch field. Anything but a whole number is refused: Number(null) is 0, and a missing answer is
+   * not epoch 0. A Provider narrows the hex quantity to a number or a decimal string, so those are accepted too.
+   */
   async currentEpoch(): Promise<number> {
-    const b = await this.send('eth_getBlockByNumber', ['latest', false]);
-    if (!b || b.epoch === undefined) throw new Error('the node did not report the latest block epoch');
-    return num(b.epoch);
+    const answer = await this.send('eth_currentEpoch', []);
+    if (typeof answer === 'number' || (typeof answer === 'string' && /^(?:0x[0-9a-f]+|[0-9]+)$/i.test(answer))) {
+      const epoch = Number(answer);
+      if (Number.isSafeInteger(epoch) && epoch >= 0) return epoch;
+    }
+    throw new Error(`the node did not report the current epoch: eth_currentEpoch answered ${String(JSON.stringify(answer)).slice(0, 80)}`);
   }
 
   /** Canonical chain ID uses the same accepted encodings as selected aliases; it is still node-asserted. */

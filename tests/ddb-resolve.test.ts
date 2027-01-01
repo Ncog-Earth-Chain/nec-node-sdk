@@ -26,15 +26,21 @@ function answer(epoch: number, withProof = false): ResolvedDatabase {
   };
 }
 
-function mockNode(state: { epoch: number; calls: string[]; chainId?: any; chainErr?: Error; resolveErr?: any; answerFor?: (e: number) => ResolvedDatabase; root?: string }) {
+function mockNode(state: { epoch: number; epochAnswer?: any; epochErr?: Error; calls: string[]; chainId?: any; chainErr?: Error; resolveErr?: any; answerFor?: (e: number) => ResolvedDatabase; root?: string }) {
   return async (method: string, params: any[]) => {
     state.calls.push(method);
     if (method === 'eth_chainId') {
       if (state.chainErr) throw state.chainErr;
       return Object.prototype.hasOwnProperty.call(state, 'chainId') ? state.chainId : '0x1';
     }
+    if (method === 'eth_currentEpoch') {
+      if (state.epochErr) throw state.epochErr;
+      return Object.prototype.hasOwnProperty.call(state, 'epochAnswer') ? state.epochAnswer : '0x' + state.epoch.toString(16);
+    }
+    // A real NCOG block has no `epoch` field (fields read from chain 2570 on 2027-01-01). This stand-in used to invent
+    // one, which is how a resolver that could not work against any real node passed every test here.
     if (method === 'eth_getBlockByNumber') {
-      return params[0] === 'latest' ? { epoch: '0x' + state.epoch.toString(16) } : { stateRoot: state.root ?? vec.sealed.stateRoot };
+      return { number: params[0] === 'latest' ? '0x18a04' : params[0], stateRoot: state.root ?? vec.sealed.stateRoot, timestamp: '0x6b37ea7a' };
     }
     if (method === 'ddb_resolveDatabase') {
       if (state.resolveErr) throw state.resolveErr;
@@ -171,13 +177,37 @@ describe('NEC-93 resolver network identity', () => {
     await expect(new DdbResolver(old).resolve(CONTRACT)).rejects.toThrow('chain identity unavailable');
   });
 
+  test('the epoch comes from eth_currentEpoch, never from a block', async () => {
+    const st = { epoch: 226, calls: [] as string[] };
+    expect(await new DdbResolver(mockNode(st)).currentEpoch()).toBe(226);
+    expect(st.calls).toEqual(['eth_currentEpoch']);
+  });
+
+  // A Provider narrows a hex quantity to a number, or to a decimal string with exactNumbers.
+  test.each([['0xe2'], ['226'], [226]])('the epoch is read from %p', async (epochAnswer) => {
+    expect(await new DdbResolver(mockNode({ epoch: 7, epochAnswer, calls: [] })).currentEpoch()).toBe(226);
+  });
+
+  // Number(null), Number('') and Number(false) are all 0, so a missing answer must not become epoch 0.
+  test.each([[null], [undefined], [''], ['0x'], ['latest'], [false], [{}], [[]], [-1], [1.5], [NaN], ['0x20000000000000']])(
+    'an epoch answer of %p is refused, not read as an epoch', async (epochAnswer) => {
+      const st = { epoch: 7, epochAnswer, calls: [] as string[] };
+      await expect(new DdbResolver(mockNode(st)).resolve(CONTRACT)).rejects.toThrow(/did not report the current epoch.*eth_currentEpoch/);
+      expect(st.calls).not.toContain('ddb_resolveDatabase');
+    });
+
+  test('a node without eth_currentEpoch is refused by name, and is not mistaken for one without the resolver', async () => {
+    const epochErr = Object.assign(new Error('the method eth_currentEpoch does not exist/is not available'), { code: -32601 });
+    await expect(new DdbResolver(mockNode({ epoch: 7, epochErr, calls: [] })).resolve(CONTRACT)).rejects.toThrow(/eth_currentEpoch/);
+  });
+
   test('a switch while reading the epoch cannot return a cached placement', async () => {
     const st = { epoch: 7, calls: [] as string[], chainId: '0x1' };
     const send = mockNode(st);
     let switchEpoch = false;
     const resolver = new DdbResolver(async (m, p) => {
       const value = await send(m, p);
-      if (m === 'eth_getBlockByNumber' && p[0] === 'latest' && switchEpoch) st.chainId = '0x2';
+      if (m === 'eth_currentEpoch' && switchEpoch) st.chainId = '0x2';
       return value;
     });
     await resolver.resolve(CONTRACT);
@@ -213,7 +243,7 @@ describe('NEC-93 resolver network identity', () => {
     const primary = async (m: string, p: any[]) => {
       const value = await send(m, p);
       if (switchOnce && ((stage === 'primary' && m === 'ddb_resolveDatabase') ||
-          (stage === 'proof header' && m === 'eth_getBlockByNumber' && p[0] !== 'latest'))) {
+          (stage === 'proof header' && m === 'eth_getBlockByNumber'))) {
         switchOnce = false;
         st.chainId = '0x2';
       }
@@ -287,7 +317,7 @@ describe('NEC-93 resolver network identity', () => {
     const result = await new DdbResolver(primary, { headerSource: unused }).resolve(CONTRACT);
     expect(result.proven).toBe(false);
     expect(primary).toHaveBeenCalledWith('ddb_resolveDatabase', [CONTRACT]);
-    expect(primary.mock.calls.filter(([m]) => m === 'eth_getBlockByNumber').every(([, p]) => p[0] === 'latest')).toBe(true);
+    expect(primary.mock.calls.some(([m]) => m === 'eth_getBlockByNumber')).toBe(false);
     expect(unused).not.toHaveBeenCalled();
   });
 
