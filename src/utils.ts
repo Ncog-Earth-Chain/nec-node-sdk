@@ -112,13 +112,55 @@ export function hexToExactDecimalString(hex: string): string {
 }
 
 /**
- * Convert a hex string to a decimal-string (no extra multiplication).
- * Use for normalizing RPC response fields already in base units.
+ * The response fields an NCOG node declares as BYTES, by JSON name: `hexutil.Bytes` (and `types.Bloom`) in the
+ * node's RPC types. They are returned exactly as served. Every other short hex field is a quantity and becomes a
+ * decimal string.
+ *
+ * On the wire the two look the same: the calldata 0x01 and the number 1 are both hex. Only the name tells them
+ * apart, so a byte field a node adds later belongs in this list. None of these names is used for a quantity.
+ */
+const BYTE_FIELDS: ReadonlySet<string> = new Set([
+  // transactions, receipts, blocks, logs, traces, queued Timelock operations
+  'input', 'data', 'raw', 'signature', 'pubKey', 'publicKey', 'extraData', 'logsBloom', 'root',
+  'init', 'code', 'output', 'selector',
+  // DDB: signed envelopes, receipts, provider records and claims, quotes, previews, the state accumulator
+  'callerPubKey', 'callerSig', 'groupDurableReceiptRlp', 'record', 'claim', 'calldata',
+  'payload', 'prior', 'post', 'priorPostStateHash', 'postStateHash', 'encoded', 'acc', 'sum', 'lanes',
+]);
+
+/** More hex digits than a uint256 holds: bytes, whatever the field is called. */
+const MAX_QUANTITY_DIGITS = 64;
+
+/**
+ * One 0x-prefixed string field of a JSON-RPC response: a quantity becomes an exact decimal string, anything else
+ * is returned as it came. "Anything else" is a byte field (BYTE_FIELDS), a value too long to be a quantity, and
+ * text that only starts like hex.
  */
 export function normalizeHexField(key: string, hex: string): string {
+  if (BYTE_FIELDS.has(key) || hex.length > 2 + MAX_QUANTITY_DIGITS) return hex;
   if (hex === '0x') return '0';
+  if (!/^0x[0-9a-fA-F]+$/.test(hex)) return hex;
   return BigInt(hex).toString(10);
 }
+
+/** Methods whose whole result is one byte string or an opaque id, never a quantity. */
+const BYTES_RESULT_METHODS: ReadonlySet<string> = new Set([
+  'eth_call', 'eth_getCode', 'eth_getStorageAt', 'eth_sign', 'personal_sign',
+  'eth_getRawTransactionByHash', 'eth_getRawTransactionByBlockHashAndIndex',
+  'eth_getRawTransactionByBlockNumberAndIndex', 'ddb_previewDigestRotation',
+  // A filter id is a random 128-bit handle. As a number it loses its low digits, and the node no longer knows it.
+  'eth_newFilter', 'eth_newBlockFilter', 'eth_newPendingTransactionFilter',
+]);
+
+/**
+ * Methods that answer with a contract's own rows or definition. The keys are the contract's column names and the
+ * values are its data, so nothing in there is a JSON-RPC quantity: the node renders integers as JSON numbers, a
+ * bytea column as 0x-hex and text as text.
+ */
+const ROW_METHODS: ReadonlySet<string> = new Set([
+  'ddb_select', 'ddb_query', 'ddb_signedSelect', 'ddb_callReadProcedure', 'ddb_signedCallReadProcedure',
+  'ddb_tokenSelect', 'ddb_tokenCallReadProcedure', 'ddb_getSchema', 'ddb_exportContract',
+]);
 
 /**
  * Serialize a decimal (number, numeric-string, or bigint) to hex-with-0x.
@@ -277,10 +319,19 @@ export interface NormalizeOptions {
    * `eth_blockNumber` and `eth_gasPrice` answer with) that this option affects.
    */
   exact?: boolean;
+  /**
+   * The JSON-RPC method that produced `resp`. `Provider` always sets it. It settles what the value alone cannot:
+   * a result that is one byte string (`eth_getCode`) and a result made of a contract's own rows (`ddb_select`)
+   * are returned as served. Without it a short top-level hex string is read as a quantity.
+   */
+  method?: string;
 }
 
 /**
  * Walk and normalize JSON-RPC response (hex → decimal string or number).
+ *
+ * Bytes are never converted: see {@link normalizeHexField} for object fields and {@link NormalizeOptions.method}
+ * for results only the method can classify.
  *
  * With `{ exact: true }` a top-level hex quantity becomes its exact decimal string; by default it
  * becomes a JavaScript number and loses precision above 2^53. See `hexToDecimalString`.
@@ -314,6 +365,20 @@ export function normalizeResponse(
   // case -- which was already correct -- untouched.
   if (resp === null) return null;
   if (typeof resp === 'boolean') return resp;
+  const method = opts?.method;
+  if (method !== undefined) {
+    if (ROW_METHODS.has(method)) return resp;
+    if (BYTES_RESULT_METHODS.has(method) && typeof resp === 'string') return resp;
+    if (method === 'ddb_selectVersioned' && typeof resp === 'object' && !Array.isArray(resp)) {
+      // Rows and their column list as served; the two versions beside them are quantities.
+      const { rows, columns, ...versions } = resp;
+      return {
+        ...normalizeResponse(versions, { exact: opts?.exact }),
+        ...(rows === undefined ? {} : { rows }),
+        ...(columns === undefined ? {} : { columns }),
+      };
+    }
+  }
   if (typeof resp === 'string') {
     // Addresses, hashes and long data pass through unchanged.
     if (/^0x[a-fA-F0-9]{40,}$/.test(resp)) return resp;

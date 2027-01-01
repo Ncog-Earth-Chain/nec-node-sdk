@@ -132,7 +132,8 @@ export class Contract {
     const tx = { to: this.address, data, ...options };
     const result = await this.provider.call(tx, 'latest');
 
-    // Patch: If result is 0 (from hexToDecimalString), convert back to '0x' for decodeFunctionResult
+    // Provider returns eth_call's bytes as served from 3.3.1. An older or injected provider may still turn an
+    // empty "0x" into the number 0, so that spelling is accepted too.
     let decodeInput = result;
     if (typeof decodeInput === 'number' && decodeInput === 0) {
       decodeInput = '0x';

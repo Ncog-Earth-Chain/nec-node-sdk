@@ -21,7 +21,7 @@ export const HOST_GROUP_RECORD_DOMAIN = 'NEC-DDB-CAP\x03';
 /** The fixed head the registry parses: v2 head (88) | bond contract | payout | endpoint directory. */
 export const HOST_GROUP_RECORD_HEAD_BYTES = 148;
 
-/** ddb_resolveHostGroup's answer (ethapi RPCHostGroupRecord). Quantities are hex strings. */
+/** ddb_resolveHostGroup's answer (ethapi RPCHostGroupRecord). Quantities are strings: 0x-hex on the wire, decimal through a Provider. */
 export interface HostGroupRecordJSON {
   epoch: number;
   rootBlock: number;
@@ -67,8 +67,9 @@ function sameHex(a: string, b: string): boolean {
   return strip0x(a).toLowerCase() === strip0x(b).toLowerCase();
 }
 
+/** 0x-hex as the node sends it, or the decimal string a Provider makes of it. BigInt reads both. */
 function quantity(q: string): bigint {
-  return BigInt(q.startsWith('0x') || q.startsWith('0X') ? q : '0x' + q);
+  return BigInt(q);
 }
 
 /**
