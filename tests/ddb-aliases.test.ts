@@ -17,7 +17,7 @@ function fixture(initial: any = { contracts: [a] }) {
       return response;
     }
     if (method === 'ddb_select') return [{ selected: params[0] }];
-    if (method === 'eth_getBlockByNumber') return { epoch: 1 };
+    if (method === 'eth_currentEpoch') return '0x1';
     if (method === 'ddb_resolveDatabase') throw Object.assign(new Error('method not found'), { code: -32601 });
     throw new Error(`unexpected RPC ${method}`);
   });
@@ -99,7 +99,7 @@ describe('wallet aliases use existing registry and canonical Ddb flows', () => {
     f.send.mockImplementation(async (m: string): Promise<any> => {
       if (m === 'eth_chainId') return root === 'first chain' ? '0x1' : '0x2';
       if (m === 'ddb_getSchema') return { contracts: [a] };
-      if (m === 'eth_getBlockByNumber') return { epoch: 7 };
+      if (m === 'eth_currentEpoch') return '0x7';
       if (m === 'ddb_resolveDatabase') return { contract: a.contract_address, database: a.db_name, epoch: 7, stateRoot: root };
       throw new Error(m);
     });
@@ -115,7 +115,7 @@ describe('wallet aliases use existing registry and canonical Ddb flows', () => {
     f.send.mockImplementation(async (m: string): Promise<any> => {
       if (m === 'eth_chainId') return chain;
       if (m === 'ddb_getSchema') return { contracts: [a] };
-      if (m === 'eth_getBlockByNumber') return { epoch: 7 };
+      if (m === 'eth_currentEpoch') return '0x7';
       if (m === 'ddb_resolveDatabase') {
         chain = '0x2';
         return { contract: a.contract_address, database: a.db_name, epoch: 7 };
@@ -133,7 +133,7 @@ describe('wallet aliases use existing registry and canonical Ddb flows', () => {
       // Metadata sees A, an entire plain resolver miss sees B, and the final alias check would see A.
       if (m === 'eth_chainId') return ++identities <= 2 || identities >= 6 ? '0x1' : '0x2';
       if (m === 'ddb_getSchema') return { contracts: [a] };
-      if (m === 'eth_getBlockByNumber') return { epoch: 7 };
+      if (m === 'eth_currentEpoch') return '0x7';
       if (m === 'ddb_resolveDatabase') return { contract: a.contract_address, database: a.db_name, epoch: 7 };
       throw new Error(m);
     });
@@ -157,7 +157,7 @@ describe('wallet aliases use existing registry and canonical Ddb flows', () => {
     f.send.mockImplementation(async (m: string): Promise<any> => {
       if (m === 'eth_chainId') return '0x1';
       if (m === 'ddb_getSchema') return { contracts: [a] };
-      if (m === 'eth_getBlockByNumber') return { epoch: 1 };
+      if (m === 'eth_currentEpoch') return '0x1';
       if (m === 'ddb_resolveDatabase') return { contract: a.contract_address, database: b.db_name, epoch: 1 };
       throw new Error(m);
     });

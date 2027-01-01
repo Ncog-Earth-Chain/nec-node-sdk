@@ -40,7 +40,9 @@ export type ProviderRequestMiddleware = (payload: any) => Promise<any> | any;
 export type ProviderResponseMiddleware = (response: any, payload: any) => Promise<any> | any;
 
 // ---------------------------------------------------------------------------
-// Typed shapes of the common eth_* getter responses (hex-quantity strings, as the node returns them).
+// Typed shapes of the common eth_* getter responses, as Provider returns them: a quantity (blockNumber, value,
+// gas, status, ...) is an exact decimal string, and bytes (input, data, logsBloom, signature, pubKey, extraData),
+// hashes and addresses are 0x-hex exactly as the node served them.
 // All carry an index signature so forward-compatible node fields are preserved without a type break.
 // ---------------------------------------------------------------------------
 
@@ -74,7 +76,7 @@ export interface TransactionResponse {
   [k: string]: unknown;
 }
 
-/** A transaction receipt (eth_getTransactionReceipt). `status` is "0x1" (success) or "0x0" (revert). */
+/** A transaction receipt (eth_getTransactionReceipt). `status` is "1" (success) or "0" (revert). */
 export interface TransactionReceipt {
   transactionHash: string;
   transactionIndex: string;
@@ -207,7 +209,7 @@ export class Provider {
       // eth_syncing / net_listening, 0, "", null). `result || response` wrongly returned the whole envelope
       // for those.
       return normalizeResponse(response && 'result' in response ? response.result : response,
-        { exact: opts?.exact ?? this.exactNumbers });
+        { exact: opts?.exact ?? this.exactNumbers, method });
     } catch (error) {
       if (error instanceof AxiosError) {
         throw new Error(`RPC request failed for method "${method}": ${error.message}`);
@@ -225,9 +227,10 @@ export class Provider {
     if (!this.url) {
       throw new Error('Provider URL is not set');
     }
+    const firstId = this.idCounter;
     let payloads = calls.map((call, i) => ({
       jsonrpc: '2.0',
-      id: this.idCounter + i,
+      id: firstId + i,
       method: call.method,
       params: call.params || []
     }));
@@ -249,7 +252,7 @@ export class Provider {
         }
         // Preserve legitimate falsy results (false/0/""/null) — see rpc() above.
         return normalizeResponse(res && 'result' in res ? res.result : res,
-          { exact: this.exactNumbers });
+          { exact: this.exactNumbers, method: calls[res?.id - firstId]?.method });
       });
     } catch (error) {
       return calls.map(() => ({ error: (error as any).message || error }));

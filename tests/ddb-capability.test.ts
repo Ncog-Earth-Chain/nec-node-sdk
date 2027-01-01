@@ -69,7 +69,7 @@ describe('PLACE-02 Ddb token methods', () => {
     const provider = { send: async (m: string, p: any[]) => {
       calls.push([m, p]);
       if (m === 'eth_chainId') return '0x9af';
-      if (m === 'eth_getBlockByNumber') return { epoch: '0x7' };
+      if (m === 'eth_currentEpoch') return '0x7';
       if (m === 'ddb_resolveDatabase') return { contract: golden.contract, epoch: 7, hostGroup: { members: [] } };
       return [{ ok: true }];
     } };

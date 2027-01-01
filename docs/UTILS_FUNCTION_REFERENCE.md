@@ -222,22 +222,28 @@ const serialized = serializeForRpc({
 
 ### normalizeResponse
 
-**Function:** `normalizeResponse(resp: Record<string, any> | any): Record<string, any> | any`
+**Function:** `normalizeResponse(resp: Record<string, any> | any, opts?: NormalizeOptions): Record<string, any> | any`
 
-**Description:** Walk and normalize JSON-RPC response (hex → decimal string or number).
+**Description:** Walk and normalize a JSON-RPC response. A hex quantity becomes a decimal string, or a number when it
+is the whole result. Bytes (`input`, `data`, `publicKey`, `signature`, ...), addresses and hashes are returned as served.
 
 **Input Parameters:**
 - `resp` (Record<string, any> | any): RPC response to normalize
+- `opts.exact` (boolean, optional): return a whole-result quantity as an exact decimal string instead of a number
+- `opts.method` (string, optional): the JSON-RPC method that answered. `Provider` always passes it. With it, a result
+  that is one byte string (`eth_getCode`) or a contract's own rows (`ddb_select`) is returned as served. Without it, a
+  short hex result is read as a quantity
 
-**Response:** `Record<string, any> | any` - Normalized response with hex values converted to decimals
+**Response:** `Record<string, any> | any` - The response with its hex quantities converted to decimals
 
 **Example:**
 ```typescript
 const normalized = normalizeResponse({
   balance: '0x1bc16d674ec80000',
-  address: '0x1234567890123456789012345678901234567890'
+  address: '0x1234567890123456789012345678901234567890',
+  input: '0x0a'
 });
-// Returns { balance: '2000000000000000000', address: '0x1234567890123456789012345678901234567890' }
+// Returns { balance: '2000000000000000000', address: '0x1234567890123456789012345678901234567890', input: '0x0a' }
 ```
 
 ## Validation Functions

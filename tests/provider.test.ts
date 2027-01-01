@@ -102,17 +102,17 @@ describe('Provider', () => {
     await expect(provider.accounts()).resolves.toBe(1);
     await expect(provider.getBlockNumber()).resolves.toBe(1);
     await expect(provider.getBalance('0xabc')).resolves.toBe(1e-18);
-    await expect(provider.getStorageAt('0xabc', '0x0')).resolves.toBe(1);
+    await expect(provider.getStorageAt('0xabc', '0x0')).resolves.toBe('0x1');
     await expect(provider.getTransactionCount('0xabc')).resolves.toBe(1);
     await expect(provider.getBlockTransactionCountByNumber('latest')).resolves.toBe(1);
-    await expect(provider.getCode('0xabc')).resolves.toBe(1);
+    await expect(provider.getCode('0xabc')).resolves.toBe('0x1');
     await expect(provider.getBlockByNumber('latest')).resolves.toBe(1);
     await expect(provider.getBlockByHash('0xhash')).resolves.toBe(1);
-    await expect(provider.sign('0xabc', '0xdata')).resolves.toBe(1);
+    await expect(provider.sign('0xabc', '0xdata')).resolves.toBe('0x1');
     await expect(provider.signTransaction({})).resolves.toBe(1);
     await expect(provider.sendTransaction({})).resolves.toBe(1);
     await expect(provider.sendRawTransaction('0xsigned')).resolves.toBe(1);
-    await expect(provider.call({ to: '0xabc' })).resolves.toBe(1);
+    await expect(provider.call({ to: '0xabc' })).resolves.toBe('0x1');
     await expect(provider.estimateGas({})).resolves.toBe(1);
     await expect(provider.getTransactionByHash('0xhash')).resolves.toBe(1);
     await expect(provider.getTransactionReceipt('0xhash')).resolves.toBe(1);
@@ -121,7 +121,7 @@ describe('Provider', () => {
     await expect(provider.protocolVersion()).rejects.toThrow('not supported');
     await expect(provider.newAccount('pw')).resolves.toBe(1);
     await expect(provider.importRawKey('key', 'pw')).resolves.toBe(1);
-    await expect(provider.personalSign('data', '0xabc', 'pw')).resolves.toBe(1);
+    await expect(provider.personalSign('data', '0xabc', 'pw')).resolves.toBe('0x1');
     // ecRecover is removed on the upgraded chain (ML-DSA-87 has no key recovery) — it now throws.
     await expect(provider.ecRecover('data', 'sig')).rejects.toThrow('ecRecover is not supported');
     // verifyMessage (personal_verifyMessage) is its replacement; requires the signer's public key.
