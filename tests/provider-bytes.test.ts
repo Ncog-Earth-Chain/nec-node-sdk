@@ -196,6 +196,10 @@ describe.each([[false], [true]])('bytes through a real Provider (exactNumbers: %
     // contract.events drops a log it cannot parse without a word, so on 3.3.0 neither event ever arrived.
     jest.spyOn(console, 'log').mockImplementation(() => undefined);
     answers.eth_blockNumber = '0x1';
+    // Hand the logs out once: the poller's ticks can overlap when a reply is slower than the interval, and it
+    // then delivers a log twice (3.3.0 too). That is not what this test is about.
+    const batches = [answers.eth_getLogs];
+    Object.defineProperty(answers, 'eth_getLogs', { get: () => batches.shift() ?? [] });
     const contract = new Contract(addr('01'), abi, provider());
     const stream = contract.events.Moved({ pollingInterval: 20 });
     const seen: any[] = [];
